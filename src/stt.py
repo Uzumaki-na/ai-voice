@@ -103,6 +103,7 @@ class WhisperSTT:
             best_of=1,
             vad_filter=False,
             condition_on_previous_text=False,
+            without_timestamps=True,
         )
         parts: list[str] = []
         for seg in segments:

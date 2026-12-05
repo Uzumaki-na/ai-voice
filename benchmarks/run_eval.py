@@ -46,9 +46,62 @@ def _read_wav_f32(path: Path) -> np.ndarray:
     return audio
 
 
+_CONTRACTIONS = {
+    "ain't": "is not", "aren't": "are not", "can't": "cannot", "couldn't": "could not",
+    "didn't": "did not", "doesn't": "does not", "don't": "do not", "hadn't": "had not",
+    "hasn't": "has not", "haven't": "have not", "he'd": "he would", "he'll": "he will",
+    "he's": "he is", "i'd": "i would", "i'll": "i will", "i'm": "i am", "i've": "i have",
+    "isn't": "is not", "it's": "it is", "let's": "let us", "mightn't": "might not",
+    "mustn't": "must not", "shan't": "shall not", "she'd": "she would", "she'll": "she will",
+    "she's": "she is", "shouldn't": "should not", "that's": "that is", "there's": "there is",
+    "they'd": "they would", "they'll": "they will", "they're": "they are", "they've": "they have",
+    "we'd": "we would", "we're": "we are", "we've": "we have", "weren't": "were not",
+    "what's": "what is", "where's": "where is", "who's": "who is", "won't": "will not",
+    "wouldn't": "would not", "you'd": "you would", "you'll": "you will", "you're": "you are",
+    "you've": "you have",
+}
+
+_NUM_WORDS = {
+    "0": "zero", "1": "one", "2": "two", "3": "three", "4": "four", "5": "five",
+    "6": "six", "7": "seven", "8": "eight", "9": "nine", "10": "ten",
+    "11": "eleven", "12": "twelve", "13": "thirteen", "14": "fourteen", "15": "fifteen",
+    "16": "sixteen", "17": "seventeen", "18": "eighteen", "19": "nineteen",
+    "20": "twenty", "30": "thirty", "40": "forty", "50": "fifty",
+    "60": "sixty", "70": "seventy", "80": "eighty", "90": "ninety",
+}
+
+
+def _num_to_words(tok: str) -> str:
+    if tok in _NUM_WORDS:
+        return _NUM_WORDS[tok]
+    if tok.isdigit():
+        n = int(tok)
+        if 20 < n < 100:
+            tens, ones = divmod(n, 10)
+            return f"{_NUM_WORDS[str(tens * 10)]} {_NUM_WORDS[str(ones)]}"
+    return tok
+
+
+def english_text_normalize(text: str) -> list[str]:
+    """Whisper-style EnglishTextNormalizer: lowercase, contractions, hyphens, numbers, punctuation."""
+    s = text.lower()
+    s = re.sub(r"[’`]", "'", s)
+    for k, v in _CONTRACTIONS.items():
+        s = re.sub(rf"\b{re.escape(k)}\b", v, s)
+    s = re.sub(r"\b(\w+)'s\b", r"\1 s", s)
+    s = s.replace("-", " ")
+    s = re.sub(r"[^a-z0-9\s]", " ", s)
+    words = []
+    for w in s.split():
+        if w in ("uh", "um", "hmm", "mm", "er", "ah"):
+            continue
+        words.extend(_num_to_words(w).split())
+    return words
+
+
 def _word_error_rate(ref: str, hyp: str) -> tuple[int, int]:
-    r_words = re.findall(r"[a-z0-9']+", ref.lower())
-    h_words = re.findall(r"[a-z0-9']+", hyp.lower())
+    r_words = english_text_normalize(ref)
+    h_words = english_text_normalize(hyp)
     n, m = len(r_words), len(h_words)
     if n == 0:
         return (0, 0)
@@ -233,12 +286,13 @@ def eval_live_e2e_turns(
     meta_path = AUDIO_ROOT / "clean_latency" / "metadata.jsonl"
     rows = _load_jsonl(meta_path, limit=limit)
 
-    async def _run_all() -> tuple[list[float], list[float], list[float], list[float], int]:
+    async def _run_all() -> tuple[list[float], list[float], list[float], list[float], int, list[dict]]:
         llm = LlamaServerClient(llama_url)
         m2e_list: list[float] = []
         stt_list: list[float] = []
         ttft_list: list[float] = []
         tts_list: list[float] = []
+        turn_logs: list[dict] = []
         peak_vram = 0
 
         # Warmup STT + LLM + TTS
@@ -284,6 +338,19 @@ def eval_live_e2e_turns(
             # 200 ms VAD silence gate + parallel EOT/STT + LLM first clause + TTS first clause + ~15 ms transport
             est_m2e = 200.0 + parallel_ms + llm_first_clause_ms + tts_res.synth_ms + 15.0
             m2e_list.append(est_m2e)
+            turn_logs.append(
+                {
+                    "file": row["file"],
+                    "audio_s": round(len(wav) / 16000.0, 2),
+                    "is_fallback": not eot_res.is_complete,
+                    "eot_ms": round(eot_res.infer_ms, 1),
+                    "stt_ms": round(stt_res.infer_ms, 1),
+                    "llm_ttft_ms": round(ttft_ms, 1),
+                    "llm_first_clause_ms": round(llm_first_clause_ms, 1),
+                    "tts_ms": round(tts_res.synth_ms, 1),
+                    "m2e_ms": round(est_m2e, 1),
+                }
+            )
 
             if idx % 10 == 0:
                 try:
@@ -296,9 +363,17 @@ def eval_live_e2e_turns(
                     pass
 
         await llm.close()
-        return m2e_list, stt_list, ttft_list, tts_list, peak_vram
+        return m2e_list, stt_list, ttft_list, tts_list, peak_vram, turn_logs
 
-    m2e_list, stt_list, ttft_list, tts_list, peak_vram = asyncio.run(_run_all())
+    m2e_list, stt_list, ttft_list, tts_list, peak_vram, turn_logs = asyncio.run(_run_all())
+    slowest_5 = sorted(turn_logs, key=lambda x: x["m2e_ms"], reverse=True)[:5]
+    print("\n[eval] 5 slowest E2E turns:")
+    for t in slowest_5:
+        print(
+            f"  {t['file']} ({t['audio_s']}s) fallback={t['is_fallback']} | "
+            f"eot={t['eot_ms']}ms stt={t['stt_ms']}ms llm_ttft={t['llm_ttft_ms']}ms "
+            f"llm_clause={t['llm_first_clause_ms']}ms tts={t['tts_ms']}ms -> m2e={t['m2e_ms']}ms"
+        )
     return {
         "turns": len(m2e_list),
         "m2e_p50_ms": round(float(np.percentile(m2e_list, 50)), 2) if m2e_list else 0.0,
@@ -309,6 +384,7 @@ def eval_live_e2e_turns(
         "llm_ttft_p95_ms": round(float(np.percentile(ttft_list, 95)), 2) if ttft_list else 0.0,
         "tts_first_p50_ms": round(float(np.percentile(tts_list, 50)), 2) if tts_list else 0.0,
         "peak_vram_mib": peak_vram,
+        "slowest_5": slowest_5,
     }
 
 
@@ -327,7 +403,8 @@ def main() -> None:
     if args.profile == "cpu":
         stt = WhisperSTT(DEFAULT_STT_MODEL_CPU, device="cpu", compute_type="int8")
     else:
-        stt = WhisperSTT(DEFAULT_STT_MODEL_GPU, device="cuda", compute_type="int8")
+        gpu_model = os.getenv("STT_MODEL_PATH", str(DEFAULT_STT_MODEL_GPU))
+        stt = WhisperSTT(gpu_model, device="cuda", compute_type="int8")
         if stt.actual_device != "cuda":
             effective_profile = "cpu-fallback"
 
