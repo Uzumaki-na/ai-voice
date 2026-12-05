@@ -100,9 +100,9 @@ body {
 .split-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  align-items: start;
   gap: 16px;
   padding: 16px 20px;
-  flex: 1;
 }
 
 @media (max-width: 960px) {
@@ -149,6 +149,17 @@ body {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+@media (max-width: 480px) {
+  .controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
+  #connectBtn {
+    grid-column: 1 / -1;
+  }
 }
 
 .btn {
@@ -248,10 +259,10 @@ body {
 }
 
 .transcript-panel {
-  flex: 1;
   display: flex;
   flex-direction: column;
-  min-height: 240px;
+  min-height: 220px;
+  max-height: 360px;
   background: var(--panel-inset);
   border: 1px solid var(--border);
   border-radius: 6px;
