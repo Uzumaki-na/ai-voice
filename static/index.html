@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI-Voice // Local Full-Duplex Engine</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="rivet"></span>
+      <span class="title">LOCAL VOICE ENGINE</span>
+      <span class="badge" id="fsmBadge">IDLE</span>
+    </div>
+    <div class="top-metrics">
+      <div class="metric-chip">
+        <span class="label">CLOCK RTT</span>
+        <span class="val" id="clockRtt">-- ms</span>
+      </div>
+      <div class="metric-chip">
+        <span class="label">OFFSET</span>
+        <span class="val" id="clockOffset">-- ms</span>
+      </div>
+      <div class="metric-chip">
+        <span class="label">OVERHEAD</span>
+        <span class="val" id="overheadVal">-- ms</span>
+      </div>
+      <div class="metric-chip">
+        <span class="label">VRAM CEILING</span>
+        <span class="val accent">4.5 GB</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="split-grid">
+    <!-- Left Panel: Session Controls, Buffers & Transcript -->
+    <section class="panel left-panel">
+      <div class="panel-header">
+        <h2>SESSION &amp; BUFFERS</h2>
+        <div class="controls">
+          <button id="connectBtn" class="btn btn-primary">CONNECT WS</button>
+          <button id="micBtn" class="btn" disabled>START MIC</button>
+          <button id="demoBtn" class="btn" disabled>TEST TTS</button>
+        </div>
+      </div>
+
+      <div class="gauges-row">
+        <div class="meter-box">
+          <div class="meter-head">
+            <span>SILERO VAD PROB</span>
+            <span id="vadProbVal" class="mono">0.00</span>
+          </div>
+          <div class="bar-track"><div id="vadBar" class="bar-fill signal"></div></div>
+        </div>
+        <div class="meter-box">
+          <div class="meter-head">
+            <span>STT BUFFER (60s MAX)</span>
+            <span id="sttBufVal" class="mono">0.00 s</span>
+          </div>
+          <div class="bar-track"><div id="sttBar" class="bar-fill accent"></div></div>
+        </div>
+        <div class="meter-box">
+          <div class="meter-head">
+            <span>EOT WINDOW (8s ROLLING)</span>
+            <span id="eotBufVal" class="mono">0.00 s</span>
+          </div>
+          <div class="bar-track"><div id="eotBar" class="bar-fill"></div></div>
+        </div>
+      </div>
+
+      <div class="transcript-panel">
+        <div class="subhead">CONVERSATION STREAM</div>
+        <div id="transcriptLog" class="transcript-log">
+          <div class="log-entry system">
+            <span class="tag">SYS</span>
+            <span>Ready. Connect WebSocket to calibrate clock sync and start full-duplex audio.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Panel: Latency Waterfall & Edge-Case Telemetry -->
+    <section class="panel right-panel">
+      <div class="panel-header">
+        <h2>LATENCY WATERFALL</h2>
+        <span class="sub-tag">TARGET &le; 800 MS P50</span>
+      </div>
+
+      <div class="hero-gauge">
+        <div class="gauge-label">MOUTH-TO-EAR (MEASURED)</div>
+        <div class="gauge-readout">
+          <span id="m2eValue" class="big-num">0</span>
+          <span class="unit">ms</span>
+        </div>
+        <div class="tick-scale">
+          <span>0</span><span>250</span><span>500</span><span>800</span><span>1050</span>
+        </div>
+      </div>
+
+      <div class="waterfall-list" id="waterfallList">
+        <div class="wf-row">
+          <span class="wf-name">VAD SILENCE GATE</span>
+          <div class="wf-track"><div class="wf-bar" id="wfVad" style="width: 0%"></div></div>
+          <span class="wf-ms" id="wfVadMs">-- ms</span>
+        </div>
+        <div class="wf-row">
+          <span class="wf-name">EOT (SMART-TURN CPU)</span>
+          <div class="wf-track"><div class="wf-bar signal" id="wfEot" style="width: 0%"></div></div>
+          <span class="wf-ms" id="wfEotMs">-- ms</span>
+        </div>
+        <div class="wf-row">
+          <span class="wf-name">STT (FASTER-WHISPER)</span>
+          <div class="wf-track"><div class="wf-bar" id="wfStt" style="width: 0%"></div></div>
+          <span class="wf-ms" id="wfSttMs">-- ms</span>
+        </div>
+        <div class="wf-row">
+          <span class="wf-name">LLM TTFT (QWEN3-4B)</span>
+          <div class="wf-track"><div class="wf-bar accent" id="wfLlm" style="width: 0%"></div></div>
+          <span class="wf-ms" id="wfLlmMs">-- ms</span>
+        </div>
+        <div class="wf-row">
+          <span class="wf-name">TTS CLAUSE #1 (PIPER)</span>
+          <div class="wf-track"><div class="wf-bar signal" id="wfTts" style="width: 0%"></div></div>
+          <span class="wf-ms" id="wfTtsMs">-- ms</span>
+        </div>
+      </div>
+
+      <div class="telemetry-grid">
+        <div class="tele-card">
+          <span class="tele-k">CHUNK GAP</span>
+          <span class="tele-v" id="chunkGapVal">0 ms</span>
+        </div>
+        <div class="tele-card">
+          <span class="tele-k">CANCEL DRAIN</span>
+          <span class="tele-v" id="cancelDrainVal">0 ms</span>
+        </div>
+        <div class="tele-card">
+          <span class="tele-k">BARGE-IN PATH</span>
+          <span class="tele-v" id="bargePathVal">NONE</span>
+        </div>
+        <div class="tele-card">
+          <span class="tele-k">TURN ID</span>
+          <span class="tele-v" id="turnIdVal">0</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
