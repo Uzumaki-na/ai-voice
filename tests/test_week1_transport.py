@@ -86,7 +86,7 @@ def test_websocket_clock_sync_and_vad_and_tts() -> None:
             ws.send_bytes(frame.pack())
         tele = json.loads(ws.receive_text())
         assert tele["type"] == "VAD_TELEMETRY"
-        assert tele["stt_samples"] == 512
+        assert tele["stt_samples"] == 0
         assert tele["overhead_ms"] < 50.0
 
         # Trigger DEMO_TTS

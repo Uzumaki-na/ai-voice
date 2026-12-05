@@ -1,0 +1,34 @@
+{
+  "profile": "hybrid-gpu",
+  "tts": {
+    "mean_5word_ttfa_ms": 486.88,
+    "p95_5word_ttfa_ms": 551.14,
+    "mean_rtf": 0.3066,
+    "rss_mb": 602.8
+  },
+  "noise": {
+    "clips": 100,
+    "false_barge_ins": 5,
+    "false_barge_in_rate": 0.05
+  },
+  "eot": {
+    "clips": 100,
+    "accuracy": 0.96,
+    "incomplete_clips": 55,
+    "false_interruption_rate": 0.0545,
+    "p50_infer_ms": 89.36,
+    "p95_infer_ms": 104.21
+  },
+  "indian_english_wer": {
+    "clips": 100,
+    "wer": 0.2208,
+    "p50_stt_ms": 2305.04,
+    "p95_stt_ms": 2769.8
+  },
+  "fsm_barge_in": {
+    "events": 100,
+    "duck_p95_ms": 64.0,
+    "hard_stop_p95_ms": 608.0
+  },
+  "total_eval_s": 211.91
+}

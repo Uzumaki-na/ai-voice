@@ -1,0 +1,247 @@
+"""Headless benchmark and evaluation suite for the local Voice AI Engine."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import numpy as np
+import psutil
+import soundfile as sf
+
+from src.audio_buffers import VAD_FRAME_SAMPLES
+from src.eot import SmartTurnEOT
+from src.fsm import EngineState, SentTTSChunk, VoiceFSM
+from src.stt import DEFAULT_STT_MODEL_CPU, DEFAULT_STT_MODEL_GPU, WhisperSTT
+from src.tts import PiperTTS
+from src.vad import SileroVAD
+
+AUDIO_ROOT = Path("benchmarks/audio")
+
+
+def _load_jsonl(path: Path, limit: int | None = None) -> list[dict]:
+    rows = []
+    with path.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            rows.append(json.loads(line))
+            if limit is not None and len(rows) >= limit:
+                break
+    return rows
+
+
+def _read_wav_f32(path: Path) -> np.ndarray:
+    audio, sr = sf.read(path, dtype="float32")
+    if audio.ndim > 1:
+        audio = audio.mean(axis=1)
+    return audio
+
+
+def _word_error_rate(ref: str, hyp: str) -> tuple[int, int]:
+    r_words = re.findall(r"[a-z0-9']+", ref.lower())
+    h_words = re.findall(r"[a-z0-9']+", hyp.lower())
+    n, m = len(r_words), len(h_words)
+    if n == 0:
+        return (0, 0)
+    dp = list(range(m + 1))
+    for i in range(1, n + 1):
+        prev = dp[0]
+        dp[0] = i
+        for j in range(1, m + 1):
+            cur = dp[j]
+            cost = 0 if r_words[i - 1] == h_words[j - 1] else 1
+            dp[j] = min(dp[j] + 1, dp[j - 1] + 1, prev + cost)
+            prev = cur
+    return dp[m], n
+
+
+def eval_tts(tts: PiperTTS) -> dict[str, object]:
+    prompts = [
+        "I can help with that.",
+        "Sure, let us check now.",
+        "Hold on one second please.",
+        "Got it, moving forward now.",
+        "Here is the quick answer.",
+    ]
+    tts.synthesize("Warmup.")
+    synth_ms = []
+    rtfs = []
+    for p in prompts:
+        res = tts.synthesize(p)
+        synth_ms.append(res.synth_ms)
+        rtfs.append(res.synth_ms / max(1.0, res.duration_ms))
+    rss_mb = psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024)
+    return {
+        "mean_5word_ttfa_ms": round(float(np.mean(synth_ms)), 2),
+        "p95_5word_ttfa_ms": round(float(np.percentile(synth_ms, 95)), 2),
+        "mean_rtf": round(float(np.mean(rtfs)), 4),
+        "rss_mb": round(rss_mb, 1),
+    }
+
+
+def eval_noise_false_barge_in(vad: SileroVAD, limit: int | None = None) -> dict[str, object]:
+    meta_path = AUDIO_ROOT / "background_noise" / "metadata.jsonl"
+    rows = _load_jsonl(meta_path, limit=limit)
+    false_barge_ins = 0
+    for row in rows:
+        wav = _read_wav_f32(AUDIO_ROOT / "background_noise" / row["file"])
+        vad.reset()
+        fsm = VoiceFSM()
+        fsm.state = EngineState.SPEAKING
+        fsm.current_turn_id = 1
+        triggered = False
+        for i in range(0, len(wav) - VAD_FRAME_SAMPLES + 1, VAD_FRAME_SAMPLES):
+            _, prob = vad.is_speech(wav[i : i + VAD_FRAME_SAMPLES])
+            is_sp = prob >= 0.65
+            now_ms = (i / 16000.0) * 1000.0
+            for act in fsm.on_vad_frame(is_sp, now_ms):
+                if act.kind == "CLEAR_BUFFER":
+                    triggered = True
+                    break
+            if triggered:
+                break
+        if triggered:
+            false_barge_ins += 1
+    total = len(rows)
+    return {
+        "clips": total,
+        "false_barge_ins": false_barge_ins,
+        "false_barge_in_rate": round(false_barge_ins / max(1, total), 4),
+    }
+
+
+def eval_eot(eot: SmartTurnEOT, limit: int | None = None) -> dict[str, object]:
+    meta_path = AUDIO_ROOT / "eot_test" / "metadata.jsonl"
+    rows = _load_jsonl(meta_path, limit=limit)
+    correct = 0
+    false_interrupts = 0
+    incomplete_total = 0
+    latencies = []
+    for row in rows:
+        wav = _read_wav_f32(AUDIO_ROOT / "eot_test" / row["file"])
+        res = eot.predict(wav)
+        latencies.append(res.infer_ms)
+        expected = bool(row["endpoint_bool"])
+        if res.is_complete == expected:
+            correct += 1
+        if not expected:
+            incomplete_total += 1
+            if res.is_complete:
+                false_interrupts += 1
+    total = len(rows)
+    return {
+        "clips": total,
+        "accuracy": round(correct / max(1, total), 4),
+        "incomplete_clips": incomplete_total,
+        "false_interruption_rate": round(false_interrupts / max(1, incomplete_total), 4),
+        "p50_infer_ms": round(float(np.percentile(latencies, 50)), 2) if latencies else 0.0,
+        "p95_infer_ms": round(float(np.percentile(latencies, 95)), 2) if latencies else 0.0,
+    }
+
+
+def eval_indian_english_wer(stt: WhisperSTT, limit: int | None = None) -> dict[str, object]:
+    meta_path = AUDIO_ROOT / "indian_english_wer" / "metadata.jsonl"
+    rows = _load_jsonl(meta_path, limit=limit)
+    total_edits = 0
+    total_words = 0
+    latencies = []
+    for row in rows:
+        wav = _read_wav_f32(AUDIO_ROOT / "indian_english_wer" / row["file"])
+        res = stt.transcribe_sync(wav)
+        latencies.append(res.infer_ms)
+        edits, words = _word_error_rate(row["text"], res.text)
+        total_edits += edits
+        total_words += words
+    return {
+        "clips": len(rows),
+        "wer": round(total_edits / max(1, total_words), 4),
+        "p50_stt_ms": round(float(np.percentile(latencies, 50)), 2) if latencies else 0.0,
+        "p95_stt_ms": round(float(np.percentile(latencies, 95)), 2) if latencies else 0.0,
+    }
+
+
+def eval_fsm_barge_in_synthetic() -> dict[str, object]:
+    duck_latencies = []
+    hard_stop_latencies = []
+    for _ in range(100):
+        fsm = VoiceFSM()
+        fsm.state = EngineState.SPEAKING
+        fsm.current_turn_id = 1
+        fsm.on_tts_chunk_dispatched(SentTTSChunk(1, "Hello world", 22050, 22050, 0.0), 0.0)
+        t = 100.0
+        while t <= 800.0:
+            acts = fsm.on_vad_frame(True, t)
+            for a in acts:
+                if a.kind == "DUCK_AUDIO":
+                    duck_latencies.append(t - 100.0)
+                elif a.kind == "CLEAR_BUFFER":
+                    hard_stop_latencies.append(t - 100.0)
+            t += 32.0
+    return {
+        "events": 100,
+        "duck_p95_ms": round(float(np.percentile(duck_latencies, 95)), 2),
+        "hard_stop_p95_ms": round(float(np.percentile(hard_stop_latencies, 95)), 2),
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run headless Voice AI benchmarks.")
+    parser.add_argument("--profile", choices=["hybrid-gpu", "cpu"], default="hybrid-gpu")
+    parser.add_argument("--limit", type=int, default=100, help="Max clips per dataset (default 100)")
+    args = parser.parse_args()
+
+    vad = SileroVAD()
+    eot = SmartTurnEOT()
+    tts = PiperTTS()
+    if args.profile == "cpu":
+        stt = WhisperSTT(DEFAULT_STT_MODEL_CPU, device="cpu", compute_type="int8")
+    else:
+        try:
+            stt = WhisperSTT(DEFAULT_STT_MODEL_GPU, device="cuda", compute_type="int8")
+            # Smoke-test CUDA encode (catches missing cublas64_12.dll early)
+            stt.transcribe_sync(np.zeros(16000, dtype=np.float32))
+        except Exception as exc:
+            print(f"[eval] CUDA STT unavailable ({exc}); falling back to distil-small.en CPU int8")
+            stt = WhisperSTT(DEFAULT_STT_MODEL_GPU, device="cpu", compute_type="int8")
+
+    t0 = time.perf_counter()
+    report = {
+        "profile": args.profile,
+        "tts": eval_tts(tts),
+        "noise": eval_noise_false_barge_in(vad, limit=args.limit),
+        "eot": eval_eot(eot, limit=args.limit),
+        "indian_english_wer": eval_indian_english_wer(stt, limit=args.limit),
+        "fsm_barge_in": eval_fsm_barge_in_synthetic(),
+        "total_eval_s": round(time.perf_counter() - t0, 2),
+    }
+    stt.close()
+
+    out_json = Path("benchmarks/eval_report.json")
+    out_json.write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    md = (
+        f"# Headless Benchmark Report ({args.profile})\n\n"
+        f"- **Piper 5-word TTFA:** {report['tts']['mean_5word_ttfa_ms']} ms (RTF {report['tts']['mean_rtf']})\n"
+        f"- **Noise False-Barge-In ({report['noise']['clips']} clips):** {report['noise']['false_barge_in_rate']*100:.2f}%\n"
+        f"- **Smart Turn v3.2 EOT ({report['eot']['clips']} clips):** acc={report['eot']['accuracy']*100:.2f}%, "
+        f"false-interrupt={report['eot']['false_interruption_rate']*100:.2f}%, p50={report['eot']['p50_infer_ms']} ms\n"
+        f"- **Indian English WER ({report['indian_english_wer']['clips']} clips):** {report['indian_english_wer']['wer']*100:.2f}%, "
+        f"p50={report['indian_english_wer']['p50_stt_ms']} ms, p95={report['indian_english_wer']['p95_stt_ms']} ms\n"
+        f"- **FSM Barge-In (100 events):** Duck p95={report['fsm_barge_in']['duck_p95_ms']} ms, "
+        f"Hard-Stop p95={report['fsm_barge_in']['hard_stop_p95_ms']} ms\n"
+    )
+    Path("benchmarks/eval_report.md").write_text(md, encoding="utf-8")
+    print(md)
+
+
+if __name__ == "__main__":
+    main()

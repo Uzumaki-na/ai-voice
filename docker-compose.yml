@@ -1,0 +1,69 @@
+services:
+  llama-gpu:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    profiles: ["hybrid-gpu"]
+    volumes:
+      - ./models/llm:/models:ro
+    command: >
+      -m /models/Qwen3-4B-Q4_K_M.gguf
+      --host 0.0.0.0
+      --port 8080
+      --ctx-size 2048
+      --cache-type-k q8_0
+      --cache-type-v q8_0
+      --n-gpu-layers 99
+    ports:
+      - "8080:8080"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  voice-gpu:
+    build: .
+    profiles: ["hybrid-gpu"]
+    depends_on:
+      - llama-gpu
+    environment:
+      - VOICE_PROFILE=hybrid-gpu
+      - LLAMA_SERVER_URL=http://llama-gpu:8080
+    volumes:
+      - ./models:/app/models:ro
+    ports:
+      - "8000:8000"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  llama-cpu:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    profiles: ["cpu"]
+    volumes:
+      - ./models/llm:/models:ro
+    command: >
+      -m /models/qwen2.5-1.5b-instruct-q4_k_m.gguf
+      --host 0.0.0.0
+      --port 8080
+      --ctx-size 2048
+    ports:
+      - "8080:8080"
+
+  voice-cpu:
+    build: .
+    profiles: ["cpu"]
+    depends_on:
+      - llama-cpu
+    environment:
+      - VOICE_PROFILE=cpu
+      - LLAMA_SERVER_URL=http://llama-cpu:8080
+    volumes:
+      - ./models:/app/models:ro
+    ports:
+      - "8000:8000"

@@ -5,6 +5,7 @@
   const connectBtn = document.getElementById("connectBtn");
   const micBtn = document.getElementById("micBtn");
   const demoBtn = document.getElementById("demoBtn");
+  const fsmBadge = document.getElementById("fsmBadge");
   const clockRttEl = document.getElementById("clockRtt");
   const clockOffsetEl = document.getElementById("clockOffset");
   const overheadEl = document.getElementById("overheadVal");
@@ -17,13 +18,26 @@
   const transcriptLog = document.getElementById("transcriptLog");
   const m2eValue = document.getElementById("m2eValue");
   const turnIdVal = document.getElementById("turnIdVal");
+  const chunkGapVal = document.getElementById("chunkGapVal");
+  const cancelDrainVal = document.getElementById("cancelDrainVal");
+  const bargePathVal = document.getElementById("bargePathVal");
 
   let ws = null;
   let audioCtx = null;
+  let gainNode = null;
   let micStream = null;
   let workletNode = null;
   let micActive = false;
   let clockOffsetMs = 0;
+
+  // Scheduled playback state for zero-gap streaming & Phantom Context tracking
+  let nextPlayTime = 0;
+  let activeSources = [];
+  let currentPlayingTurnId = 0;
+  let currentPlayingChunkId = 0;
+  let currentChunkStartTime = 0;
+  let currentChunkSampleRate = 22050;
+  let lastChunkEndWallMs = 0;
 
   function appendLog(tag, text) {
     const row = document.createElement("div");
@@ -104,8 +118,14 @@
     requestAnimationFrame(step);
   }
 
-  function updateWaterfall(stages, turnId) {
+  function updateWaterfall(stages, turnId, cancelDrainMs, bargePath) {
     turnIdVal.textContent = String(turnId);
+    if (cancelDrainMs !== undefined) {
+      cancelDrainVal.textContent = `${Number(cancelDrainMs).toFixed(0)} ms`;
+    }
+    if (bargePath) {
+      bargePathVal.textContent = bargePath;
+    }
     const scaleMax = 1000;
     const setBar = (barId, msId, val) => {
       const pct = Math.min(100, (val / scaleMax) * 100);
@@ -125,17 +145,73 @@
     animateGauge(total);
   }
 
-  async function playPcm16(pcmBuffer, sampleRate) {
+  function ensureAudioOut() {
     if (!audioCtx) audioCtx = new AudioContext({ sampleRate: 16000 });
-    const i16 = new Int16Array(pcmBuffer);
+    if (!gainNode) {
+      gainNode = audioCtx.createGain();
+      gainNode.gain.value = 1.0;
+      gainNode.connect(audioCtx.destination);
+    }
+  }
+
+  function playPcm16Frame(frame) {
+    ensureAudioOut();
+    const i16 = new Int16Array(frame.pcmBytes);
+    if (i16.length === 0) return;
     const f32 = new Float32Array(i16.length);
     for (let i = 0; i < i16.length; i++) f32[i] = i16[i] / 32768.0;
-    const audioBuf = audioCtx.createBuffer(1, f32.length, sampleRate);
+
+    const audioBuf = audioCtx.createBuffer(1, f32.length, frame.sampleRateHz);
     audioBuf.copyToChannel(f32, 0);
     const src = audioCtx.createBufferSource();
     src.buffer = audioBuf;
-    src.connect(audioCtx.destination);
-    src.start();
+    src.connect(gainNode);
+
+    const now = audioCtx.currentTime;
+    const startAt = Math.max(now, nextPlayTime);
+    if (nextPlayTime > 0 && now > nextPlayTime) {
+      const gapMs = (now - nextPlayTime) * 1000.0;
+      chunkGapVal.textContent = `${gapMs.toFixed(1)} ms`;
+    } else if (lastChunkEndWallMs > 0) {
+      chunkGapVal.textContent = "0 ms";
+    }
+    nextPlayTime = startAt + audioBuf.duration;
+    lastChunkEndWallMs = performance.now() + audioBuf.duration * 1000.0;
+
+    currentPlayingTurnId = frame.turnId;
+    currentPlayingChunkId = frame.chunkId;
+    currentChunkStartTime = startAt;
+    currentChunkSampleRate = frame.sampleRateHz;
+
+    activeSources.push(src);
+    src.onended = () => {
+      activeSources = activeSources.filter((s) => s !== src);
+      if ((frame.flags & 2) !== 0 && activeSources.length === 0 && ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "PLAYBACK_DONE", turn_id: frame.turnId }));
+      }
+    };
+    src.start(startAt);
+  }
+
+  function clearPlayback(interruptedTurnId) {
+    const playedSamples = audioCtx
+      ? Math.max(0, Math.floor((audioCtx.currentTime - currentChunkStartTime) * currentChunkSampleRate))
+      : 0;
+    for (const s of activeSources) {
+      try { s.stop(); } catch (_) {}
+    }
+    activeSources = [];
+    nextPlayTime = 0;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(
+        JSON.stringify({
+          type: "PLAYBACK_STOPPED",
+          turn_id: interruptedTurnId ?? currentPlayingTurnId,
+          chunk_id: currentPlayingChunkId,
+          played_samples: playedSamples,
+        })
+      );
+    }
   }
 
   connectBtn.addEventListener("click", async () => {
@@ -160,12 +236,16 @@
       if (ev.data instanceof ArrayBuffer) {
         const frame = unpackFrame(ev.data);
         if (frame.msgType === MSG_TTS) {
-          playPcm16(frame.pcmBytes, frame.sampleRateHz).catch(() => {});
+          playPcm16Frame(frame);
         }
         return;
       }
       const msg = JSON.parse(ev.data);
-      if (msg.type === "VAD_TELEMETRY") {
+      if (msg.type === "STATE_UPDATE") {
+        fsmBadge.textContent = msg.state;
+        if (msg.turn_id !== undefined) turnIdVal.textContent = String(msg.turn_id);
+      } else if (msg.type === "VAD_TELEMETRY") {
+        fsmBadge.textContent = msg.state || fsmBadge.textContent;
         vadProbEl.textContent = msg.prob.toFixed(2);
         vadBarEl.style.width = `${Math.min(100, msg.prob * 100)}%`;
         const sttSec = msg.stt_samples / 16000;
@@ -175,8 +255,21 @@
         eotBufEl.textContent = `${eotSec.toFixed(2)} s`;
         eotBarEl.style.width = `${Math.min(100, (eotSec / 8) * 100)}%`;
         overheadEl.textContent = `${msg.overhead_ms.toFixed(2)} ms`;
+      } else if (msg.type === "USER_TRANSCRIPT") {
+        appendLog("YOU", msg.text);
+      } else if (msg.type === "PHANTOM_CONTEXT") {
+        appendLog("CTX", msg.text);
+      } else if (msg.type === "DUCK_AUDIO") {
+        ensureAudioOut();
+        gainNode.gain.setTargetAtTime(msg.gain ?? 0.15, audioCtx.currentTime, 0.015);
+      } else if (msg.type === "RESUME_AUDIO") {
+        ensureAudioOut();
+        gainNode.gain.setTargetAtTime(1.0, audioCtx.currentTime, 0.015);
+      } else if (msg.type === "CLEAR_BUFFER") {
+        bargePathVal.textContent = msg.path || "PATH_A";
+        clearPlayback(msg.interrupted_turn_id);
       } else if (msg.type === "WATERFALL_TELEMETRY") {
-        updateWaterfall(msg.stages, msg.turn_id);
+        updateWaterfall(msg.stages, msg.turn_id, msg.cancel_drain_ms, msg.barge_in_path);
         appendLog("BOT", msg.text);
       }
     };
@@ -185,6 +278,7 @@
       connectBtn.textContent = "CONNECT WS";
       micBtn.disabled = true;
       demoBtn.disabled = true;
+      fsmBadge.textContent = "CLOSED";
       appendLog("WS", "Disconnected.");
     };
   });
@@ -202,7 +296,7 @@
       micBtn.textContent = "START MIC";
       return;
     }
-    audioCtx = new AudioContext({ sampleRate: 16000 });
+    ensureAudioOut();
     await audioCtx.audioWorklet.addModule("/static/worklet.js");
     micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true } });
     const src = audioCtx.createMediaStreamSource(micStream);

@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.venv/
+.venv-dev/
+.pytest_cache/
+.100x/
+!.100x/must-not-break/
+verify/red/
+verify/mutation/
