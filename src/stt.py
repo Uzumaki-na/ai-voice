@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 from faster_whisper import WhisperModel
 
-DEFAULT_STT_MODEL_GPU = Path("models/whisper/distil-small.en")
+DEFAULT_STT_MODEL_GPU = Path("models/whisper/small.en")
 DEFAULT_STT_MODEL_CPU = Path("models/whisper/tiny.en")
 
 

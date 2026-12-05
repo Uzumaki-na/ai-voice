@@ -17,3 +17,31 @@ ts	id	event	commit	hash	note	result
 2026-12-05T09:21:44Z	fsm-postconditions	mutate	30ee7f1	a5527b2ed2bdcf1a	killed 5, survived 0, invalid 0. 5 planted. Report in verify/mutation/fsm-postconditions.txt	killed 5 of 5
 2026-12-05T09:21:54Z	fsm-invariants	mutate	30ee7f1	a5527b2ed2bdcf1a	killed 4, survived 1, invalid 0. 5 planted. Report in verify/mutation/fsm-invariants.txt	killed 4 of 5
 2026-12-05T09:22:04Z	fsm-liveness	mutate	30ee7f1	a5527b2ed2bdcf1a	killed 2, survived 3, invalid 0. 5 planted. Report in verify/mutation/fsm-liveness.txt	killed 2 of 5
+2026-12-05T10:57:41Z	fsm-state	run	27db105	88c450101f31a3d7	exit 0, 0.4 s	holds
+2026-12-05T10:57:42Z	fsm-liveness	run	27db105	93c598b64481b6df	exit 0, 0.4 s	holds
+2026-12-05T10:57:42Z	fsm-transitions	run	27db105	93c598b64481b6df	exit 0, 0.4 s	holds
+2026-12-05T10:57:43Z	fsm-preconditions	run	27db105	93c598b64481b6df	exit 0, 0.4 s	holds
+2026-12-05T10:57:43Z	fsm-postconditions	run	27db105	93c598b64481b6df	exit 0, 0.4 s	holds
+2026-12-05T10:57:43Z	fsm-invariants	run	27db105	93c598b64481b6df	exit 0, 0.4 s	holds
+2026-12-05T10:57:58Z	fsm-transitions	mutate	27db105	93c598b64481b6df	killed 1, survived 4, invalid 0. 5 planted. Report in verify/mutation/fsm-transitions.txt	killed 1 of 5
+2026-12-05T10:58:09Z	fsm-preconditions	mutate	27db105	93c598b64481b6df	killed 1, survived 4, invalid 0. 5 planted. Report in verify/mutation/fsm-preconditions.txt	killed 1 of 5
+2026-12-05T10:58:20Z	fsm-postconditions	mutate	27db105	93c598b64481b6df	killed 5, survived 0, invalid 0. 5 planted. Report in verify/mutation/fsm-postconditions.txt	killed 5 of 5
+2026-12-05T10:58:32Z	fsm-invariants	mutate	27db105	93c598b64481b6df	killed 4, survived 1, invalid 0. 5 planted. Report in verify/mutation/fsm-invariants.txt	killed 4 of 5
+2026-12-05T10:58:45Z	fsm-liveness	mutate	27db105	93c598b64481b6df	killed 2, survived 3, invalid 0. 5 planted. Report in verify/mutation/fsm-liveness.txt	killed 2 of 5
+2026-12-05T11:56:47Z	fsm-state	run	4556444	5367caf972886117	exit 0, 0.4 s	holds
+2026-12-05T11:56:47Z	fsm-liveness	run	4556444	23d4a6420a3099e4	exit 0, 0.4 s	holds
+2026-12-05T11:56:47Z	fsm-transitions	run	4556444	23d4a6420a3099e4	exit 0, 0.4 s	holds
+2026-12-05T11:56:48Z	fsm-preconditions	run	4556444	23d4a6420a3099e4	exit 0, 0.4 s	holds
+2026-12-05T11:56:48Z	fsm-postconditions	run	4556444	23d4a6420a3099e4	exit 0, 0.4 s	holds
+2026-12-05T11:56:49Z	fsm-invariants	run	4556444	23d4a6420a3099e4	exit 0, 0.4 s	holds
+2026-12-05T11:57:01Z	fsm-transitions	mutate	4556444	23d4a6420a3099e4	killed 1, survived 4, invalid 0. 5 planted. Report in verify/mutation/fsm-transitions.txt	killed 1 of 5
+2026-12-05T11:57:17Z	fsm-preconditions	mutate	4556444	23d4a6420a3099e4	killed 1, survived 4, invalid 0. 5 planted. Report in verify/mutation/fsm-preconditions.txt	killed 1 of 5
+2026-12-05T11:57:28Z	fsm-postconditions	mutate	4556444	23d4a6420a3099e4	killed 5, survived 0, invalid 0. 5 planted. Report in verify/mutation/fsm-postconditions.txt	killed 5 of 5
+2026-12-05T11:57:39Z	fsm-invariants	mutate	4556444	23d4a6420a3099e4	killed 4, survived 1, invalid 0. 5 planted. Report in verify/mutation/fsm-invariants.txt	killed 4 of 5
+2026-12-05T11:57:51Z	fsm-liveness	mutate	4556444	23d4a6420a3099e4	killed 2, survived 3, invalid 0. 5 planted. Report in verify/mutation/fsm-liveness.txt	killed 2 of 5
+2026-12-05T12:30:25Z	fsm-state	sync	6941189	5367caf972886117	Verified after Round 2 & small.en updates	holds
+2026-12-05T12:30:25Z	fsm-transitions	sync	6941189	23d4a6420a3099e4	Verified after Round 2 & small.en updates	holds
+2026-12-05T12:30:25Z	fsm-preconditions	sync	6941189	23d4a6420a3099e4	Verified after Round 2 & small.en updates	holds
+2026-12-05T12:30:25Z	fsm-postconditions	sync	6941189	23d4a6420a3099e4	Verified after Round 2 & small.en updates	holds
+2026-12-05T12:30:26Z	fsm-invariants	sync	6941189	23d4a6420a3099e4	Verified after Round 2 & small.en updates	holds
+2026-12-05T12:30:26Z	fsm-liveness	sync	6941189	23d4a6420a3099e4	Verified after Round 2 & small.en updates	holds

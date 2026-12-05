@@ -56,7 +56,7 @@ def _is_protected_boundary(text: str, punct_end_idx: int) -> bool:
 class ClauseChunker:
     """Splits streaming LLM tokens into a fast 3-5 word Chunk #1 and rule-aware Chunk #2+."""
 
-    def __init__(self, first_chunk_words: int = 4) -> None:
+    def __init__(self, first_chunk_words: int = 3) -> None:
         self.first_chunk_words = first_chunk_words
         self._buffer = ""
         self._emitted_first = False

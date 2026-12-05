@@ -93,12 +93,12 @@ def test_websocket_clock_sync_and_vad_and_tts() -> None:
         assert tele["stt_samples"] == 0
         assert tele["overhead_ms"] < 50.0
 
-        # Trigger DEMO_TTS
+        # Trigger DEMO_TTS (WATERFALL_TELEMETRY arrives before TTS_AUDIO)
         ws.send_text(json.dumps({"type": "DEMO_TTS", "text": "System ready."}))
+        wf = json.loads(ws.receive_text())
+        assert wf["type"] == "WATERFALL_TELEMETRY"
+        assert wf["stages"]["tts_ms"] > 0
         tts_bytes = ws.receive_bytes()
         tts_frame = BinaryAudioFrame.unpack(tts_bytes)
         assert tts_frame.msg_type == BinaryMsgType.TTS_AUDIO
         assert len(tts_frame.pcm_bytes) > 0
-        wf = json.loads(ws.receive_text())
-        assert wf["type"] == "WATERFALL_TELEMETRY"
-        assert wf["stages"]["tts_ms"] > 0

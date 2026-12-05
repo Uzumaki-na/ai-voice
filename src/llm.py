@@ -46,7 +46,8 @@ class LlamaServerClient:
             "top_p": 0.8,
             "top_k": 20,
             "presence_penalty": 1.5,
-            "max_tokens": 256,
+            "max_tokens": 128,
+            "reasoning_budget": 0,
             "chat_template_kwargs": {"enable_thinking": False},
         }
         t0 = time.perf_counter()

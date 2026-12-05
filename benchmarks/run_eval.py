@@ -256,7 +256,7 @@ def eval_live_e2e_turns(
             stt_list.append(stt_res.infer_ms)
 
             prompt = stt_res.text.strip() or row["text"]
-            chunker = ClauseChunker(first_chunk_words=4)
+            chunker = ClauseChunker(first_chunk_words=3)
             t_llm0 = time.perf_counter()
             first_clause = ""
             ttft_ms = 0.0
