@@ -58,7 +58,7 @@ uv run python benchmarks/run_eval.py --limit 100
 | **Retell AI** | OpenBenchmarks (2026, caller-side PSTN dual-channel VAD) | 1,740 ms | 2,259 ms | $0.1341 |
 | **Telnyx** | OpenBenchmarks (2026, caller-side PSTN dual-channel VAD) | 1,296 ms | — | — |
 | **Vapi / Retell (Optimized)** | Tested Media (2026, vendor-selected stacks) | 720 / 680 ms | 1,050 / 920 ms | — |
-| **Our Engine** | Localhost WebSocket (RTX 4050 6 GB + i5-13450HX, see `benchmarks/eval_report.md`) | Measured locally | Measured locally | ₹0 |
+| **Our Engine (CPU Profile)** | Localhost WebSocket (`tiny.en` CPU + Piper CPU, `benchmarks/eval_report.md`) | Piper 45.5 ms, Orch 0.03 ms, EOT 98% acc | Hard-stop p95 608 ms, Noise 4.0% | ₹0 |
 
 ## License
 

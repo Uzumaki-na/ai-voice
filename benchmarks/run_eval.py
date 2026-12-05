@@ -193,6 +193,30 @@ def eval_fsm_barge_in_synthetic() -> dict[str, object]:
     }
 
 
+def eval_orchestration_overhead() -> dict[str, object]:
+    from src.audio_buffers import DualAudioBuffers, VadRingAccumulator
+    from src.protocol import BinaryAudioFrame, BinaryMsgType
+
+    ring = VadRingAccumulator()
+    bufs = DualAudioBuffers()
+    fsm = VoiceFSM()
+    pcm = np.zeros(320, dtype="<i2").tobytes()
+    times_ms = []
+    for seq in range(1, 101):
+        t0 = time.perf_counter()
+        raw = BinaryAudioFrame(BinaryMsgType.MIC_AUDIO, 1, seq, 16000, 0, pcm).pack()
+        frame = BinaryAudioFrame.unpack(raw)
+        for vf in ring.push_int16(frame.pcm_bytes):
+            bufs.append(vf)
+            fsm.on_vad_frame(False, seq * 20.0)
+        times_ms.append((time.perf_counter() - t0) * 1000.0)
+    return {
+        "frames": 100,
+        "p50_ms": round(float(np.percentile(times_ms, 50)), 4),
+        "p95_ms": round(float(np.percentile(times_ms, 95)), 4),
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run headless Voice AI benchmarks.")
     parser.add_argument("--profile", choices=["hybrid-gpu", "cpu"], default="hybrid-gpu")
@@ -216,6 +240,7 @@ def main() -> None:
         "profile": effective_profile,
         "stt_device": stt.actual_device,
         "tts": eval_tts(tts),
+        "orchestration": eval_orchestration_overhead(),
         "noise": eval_noise_false_barge_in(vad, limit=args.limit),
         "eot": eval_eot(eot, limit=args.limit),
         "indian_english_wer": eval_indian_english_wer(stt, limit=args.limit),
@@ -231,6 +256,7 @@ def main() -> None:
         f"# Headless Benchmark Report ({effective_profile})\n\n"
         f"- **STT Device:** `{report['stt_device']}` (requested `{args.profile}`)\n"
         f"- **Piper 5-word TTFA:** {report['tts']['mean_5word_ttfa_ms']} ms (RTF {report['tts']['mean_rtf']})\n"
+        f"- **Orchestration Overhead:** p50={report['orchestration']['p50_ms']} ms, p95={report['orchestration']['p95_ms']} ms\n"
         f"- **Noise False-Barge-In ({report['noise']['clips']} clips):** {report['noise']['false_barge_in_rate']*100:.2f}%\n"
         f"- **Smart Turn v3.2 EOT ({report['eot']['clips']} clips):** acc={report['eot']['accuracy']*100:.2f}%, "
         f"false-interrupt={report['eot']['false_interruption_rate']*100:.2f}%, p50={report['eot']['p50_infer_ms']} ms\n"

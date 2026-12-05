@@ -105,10 +105,12 @@ class VoiceFSM:
         self._cached_stt: str | None = None
         self._fallback_mode: bool = False
         self._fallback_stage_idx: int = 0
+        self._turn_incomplete_count: int = 0
 
-        # Speaking / Phantom Context tracking
-        self._sent_chunks: dict[int, SentTTSChunk] = {}
-        self._chunk_order: list[int] = []
+        # Speaking / Phantom Context tracking (keyed per turn_id)
+        self._sent_chunks_by_turn: dict[int, dict[int, SentTTSChunk]] = {}
+        self._chunk_order_by_turn: dict[int, list[int]] = {}
+        self._finalized_turns: set[int] = set()
         self._total_sent_audio_ms: float = 0.0
         self._speaking_start_ms: float | None = None
         self._pending_interrupt_turn_id: int | None = None
@@ -122,8 +124,21 @@ class VoiceFSM:
         return self.state not in (EngineState.ERROR, EngineState.CLOSED)
 
     def can_accept_playback_stopped(self, turn_id: int) -> bool:
-        """Explicitly allow PLAYBACK_STOPPED for current_turn_id or current_turn_id - 1."""
+        """Explicitly allow PLAYBACK_STOPPED for current_turn_id or current_turn_id - 1 once."""
+        if turn_id in self._finalized_turns:
+            return False
         return turn_id in (self.current_turn_id, self.current_turn_id - 1)
+
+    def reset_from_error(self) -> None:
+        if self.state == EngineState.ERROR:
+            self.state = EngineState.IDLE
+            self._speech_onset_ms = None
+            self._silence_onset_ms = None
+            self._barge_in_onset_ms = None
+            self._barge_in_silence_ms = None
+            self._barge_in_ducked = False
+            self._awaiting_path_b_stt = False
+            self.new_cancel_event()
 
     def new_cancel_event(self) -> threading.Event:
         self.cancel_event = threading.Event()
@@ -143,6 +158,7 @@ class VoiceFSM:
                 self._silence_onset_ms = None
                 self._cached_stt = None
                 self._fallback_mode = False
+                self._turn_incomplete_count = 0
                 actions.append(FSMAction("STATE_CHANGED", {"state": self.state.value, "turn_id": self.current_turn_id}))
             return actions
 
@@ -257,10 +273,8 @@ class VoiceFSM:
             return [FSMAction("START_LLM", {"turn_id": self.current_turn_id, "transcript": transcript})]
         # Incomplete: cache STT and return to LISTENING with fallback silence timers
         self._cached_stt = transcript
-        if self._fallback_mode:
-            self._fallback_stage_idx = min(self._fallback_stage_idx + 1, len(FALLBACK_SILENCE_TIMERS_MS) - 1)
-        else:
-            self._fallback_stage_idx = 0
+        self._fallback_stage_idx = min(self._turn_incomplete_count, len(FALLBACK_SILENCE_TIMERS_MS) - 1)
+        self._turn_incomplete_count += 1
         self._fallback_mode = True
         self._silence_onset_ms = now_ms
         self._speech_onset_ms = None
@@ -276,11 +290,11 @@ class VoiceFSM:
         if self.state == EngineState.THINKING:
             self.state = EngineState.SPEAKING
             self._speaking_start_ms = now_ms
-            self._sent_chunks.clear()
-            self._chunk_order.clear()
             self._total_sent_audio_ms = 0.0
-        self._sent_chunks[chunk.chunk_id] = chunk
-        self._chunk_order.append(chunk.chunk_id)
+        turn_chunks = self._sent_chunks_by_turn.setdefault(effective_turn, {})
+        turn_order = self._chunk_order_by_turn.setdefault(effective_turn, [])
+        turn_chunks[chunk.chunk_id] = chunk
+        turn_order.append(chunk.chunk_id)
         self._total_sent_audio_ms += chunk.duration_ms
         return []
 
@@ -352,11 +366,14 @@ class VoiceFSM:
         """Commit completed chunks + proportional word prefix of interrupted chunk + [interrupted by user]."""
         if not self.can_accept_playback_stopped(turn_id):
             return ""
+        self._finalized_turns.add(turn_id)
+        turn_chunks = self._sent_chunks_by_turn.pop(turn_id, {})
+        turn_order = self._chunk_order_by_turn.pop(turn_id, [])
         committed_parts: list[str] = []
 
-        if chunk_id is not None and chunk_id in self._sent_chunks:
-            for cid in self._chunk_order:
-                c = self._sent_chunks[cid]
+        if chunk_id is not None and chunk_id in turn_chunks:
+            for cid in turn_order:
+                c = turn_chunks[cid]
                 if cid < chunk_id:
                     committed_parts.append(c.text_clause)
                 elif cid == chunk_id:
@@ -372,8 +389,8 @@ class VoiceFSM:
                     break
         else:
             # 100 ms timeout fallback: estimate from wall_time_since_chunk_sent
-            for cid in self._chunk_order:
-                c = self._sent_chunks[cid]
+            for cid in turn_order:
+                c = turn_chunks[cid]
                 elapsed = max(0.0, now_ms - c.sent_at_ms)
                 dur = max(1.0, c.duration_ms)
                 if elapsed >= dur:

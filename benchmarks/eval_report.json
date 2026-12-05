@@ -1,34 +1,41 @@
 {
-  "profile": "hybrid-gpu",
+  "requested_profile": "cpu",
+  "profile": "cpu",
+  "stt_device": "cpu",
   "tts": {
-    "mean_5word_ttfa_ms": 486.88,
-    "p95_5word_ttfa_ms": 551.14,
-    "mean_rtf": 0.3066,
-    "rss_mb": 602.8
+    "mean_5word_ttfa_ms": 45.54,
+    "p95_5word_ttfa_ms": 53.2,
+    "mean_rtf": 0.0286,
+    "rss_mb": 308.6
+  },
+  "orchestration": {
+    "frames": 100,
+    "p50_ms": 0.0287,
+    "p95_ms": 0.0387
   },
   "noise": {
-    "clips": 100,
-    "false_barge_ins": 5,
-    "false_barge_in_rate": 0.05
+    "clips": 50,
+    "false_barge_ins": 2,
+    "false_barge_in_rate": 0.04
   },
   "eot": {
-    "clips": 100,
-    "accuracy": 0.96,
-    "incomplete_clips": 55,
-    "false_interruption_rate": 0.0545,
-    "p50_infer_ms": 89.36,
-    "p95_infer_ms": 104.21
+    "clips": 50,
+    "accuracy": 0.98,
+    "incomplete_clips": 29,
+    "false_interruption_rate": 0.0345,
+    "p50_infer_ms": 88.59,
+    "p95_infer_ms": 100.51
   },
   "indian_english_wer": {
-    "clips": 100,
-    "wer": 0.2208,
-    "p50_stt_ms": 2305.04,
-    "p95_stt_ms": 2769.8
+    "clips": 50,
+    "wer": 0.4361,
+    "p50_stt_ms": 306.94,
+    "p95_stt_ms": 1065.56
   },
   "fsm_barge_in": {
     "events": 100,
     "duck_p95_ms": 64.0,
     "hard_stop_p95_ms": 608.0
   },
-  "total_eval_s": 211.91
+  "total_eval_s": 30.57
 }

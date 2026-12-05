@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import psutil
@@ -12,19 +14,14 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from src.engine import VoiceSessionEngine
-from src.features.simulator import router as sim_router
 from src.eot import SmartTurnEOT
+from src.features.simulator import router as sim_router
 from src.llm import LlamaServerClient
 from src.stt import DEFAULT_STT_MODEL_CPU, DEFAULT_STT_MODEL_GPU, WhisperSTT
 from src.tts import PiperTTS
 from src.vad import SileroVAD
 
 STATIC_DIR = Path("static")
-
-app = FastAPI(title="Local Real-Time Voice AI Engine", version="0.2.0")
-app.include_router(sim_router)
-if STATIC_DIR.exists():
-    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 _profile = os.getenv("VOICE_PROFILE", "hybrid-gpu").lower()
 _vad_model_path = Path(os.getenv("VAD_MODEL_PATH", "models/vad/silero_vad.onnx"))
@@ -73,6 +70,24 @@ def get_llm() -> LlamaServerClient:
     return _shared_llm
 
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await asyncio.to_thread(get_tts)
+    await asyncio.to_thread(get_eot)
+    await asyncio.to_thread(get_stt)
+    yield
+    if _shared_stt is not None:
+        _shared_stt.close()
+    if _shared_llm is not None:
+        await _shared_llm.close()
+
+
+app = FastAPI(title="Local Real-Time Voice AI Engine", version="0.2.0", lifespan=lifespan)
+app.include_router(sim_router)
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
@@ -81,6 +96,7 @@ async def index() -> FileResponse:
 @app.get("/api/health")
 async def health() -> dict[str, object]:
     proc = psutil.Process(os.getpid())
+    actual_stt = _shared_stt.actual_device if _shared_stt is not None else _stt_device
     return {
         "status": "ok",
         "profile": _profile,
@@ -88,7 +104,7 @@ async def health() -> dict[str, object]:
         "vad_model": str(_vad_model_path),
         "eot_model": str(_eot_model_path),
         "stt_model": str(_stt_model_path),
-        "stt_device": _stt_device,
+        "stt_device": actual_stt,
         "tts_model": str(_tts_model_path),
         "llama_server_url": _llama_url,
     }
@@ -97,14 +113,18 @@ async def health() -> dict[str, object]:
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket) -> None:
     await ws.accept()
+    vad = await asyncio.to_thread(SileroVAD, _vad_model_path)
+    eot = await asyncio.to_thread(get_eot)
+    stt = await asyncio.to_thread(get_stt)
+    tts = await asyncio.to_thread(get_tts)
     engine = VoiceSessionEngine(
         send_text=ws.send_text,
         send_bytes=ws.send_bytes,
-        vad=SileroVAD(_vad_model_path),
-        eot=get_eot(),
-        stt=get_stt(),
+        vad=vad,
+        eot=eot,
+        stt=stt,
         llm=get_llm(),
-        tts=get_tts(),
+        tts=tts,
     )
     try:
         while True:
@@ -113,7 +133,10 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                 break
             try:
                 if "text" in message and message["text"] is not None:
-                    await engine.handle_control_message(json.loads(message["text"]))
+                    payload = json.loads(message["text"])
+                    if not isinstance(payload, dict):
+                        raise ValueError("Control frame must be a JSON object")
+                    await engine.handle_control_message(payload)
                 elif "bytes" in message and message["bytes"] is not None:
                     await engine.handle_binary_frame(message["bytes"])
             except (json.JSONDecodeError, ValueError) as exc:
