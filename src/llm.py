@@ -23,8 +23,14 @@ class TokenEvent:
 class LlamaServerClient:
     """Streams chat completions from an external llama.cpp server."""
 
-    def __init__(self, base_url: str = DEFAULT_LLAMA_URL, timeout_s: float = 30.0) -> None:
+    def __init__(
+        self,
+        base_url: str = DEFAULT_LLAMA_URL,
+        model: str | None = None,
+        timeout_s: float = 30.0,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
+        self.model = model or os.getenv("LLAMA_MODEL", "Qwen3-4B-Q4_K_M")
         self._client = httpx.AsyncClient(base_url=self.base_url, timeout=timeout_s)
 
     async def stream_chat(
@@ -33,6 +39,7 @@ class LlamaServerClient:
         cancel_check=None,
     ) -> AsyncIterator[TokenEvent]:
         payload = {
+            "model": self.model,
             "messages": messages,
             "stream": True,
             "temperature": 0.7,

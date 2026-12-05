@@ -217,10 +217,107 @@ def eval_orchestration_overhead() -> dict[str, object]:
     }
 
 
+def eval_live_e2e_turns(
+    eot: SmartTurnEOT,
+    stt: WhisperSTT,
+    tts: PiperTTS,
+    llama_url: str,
+    limit: int = 50,
+) -> dict[str, object]:
+    """Run real clean_latency audio clips end-to-end through EOT+STT -> live llama-server -> Chunker -> Piper."""
+    import asyncio
+    import subprocess
+    from src.chunker import ClauseChunker
+    from src.llm import LlamaServerClient
+
+    meta_path = AUDIO_ROOT / "clean_latency" / "metadata.jsonl"
+    rows = _load_jsonl(meta_path, limit=limit)
+
+    async def _run_all() -> tuple[list[float], list[float], list[float], list[float], int]:
+        llm = LlamaServerClient(llama_url)
+        m2e_list: list[float] = []
+        stt_list: list[float] = []
+        ttft_list: list[float] = []
+        tts_list: list[float] = []
+        peak_vram = 0
+
+        # Warmup STT + LLM + TTS
+        stt.transcribe_sync(np.zeros(16000, dtype=np.float32))
+        async for _ in llm.stream_chat([{"role": "user", "content": "Say ok."}]):
+            pass
+
+        for idx, row in enumerate(rows):
+            wav = _read_wav_f32(AUDIO_ROOT / "clean_latency" / row["file"])
+            t_parallel0 = time.perf_counter()
+            eot_task = asyncio.to_thread(eot.predict, wav)
+            stt_task = stt.transcribe(wav)
+            eot_res, stt_res = await asyncio.gather(eot_task, stt_task)
+            parallel_ms = (time.perf_counter() - t_parallel0) * 1000.0
+            stt_list.append(stt_res.infer_ms)
+
+            prompt = stt_res.text.strip() or row["text"]
+            chunker = ClauseChunker(first_chunk_words=4)
+            t_llm0 = time.perf_counter()
+            first_clause = ""
+            ttft_ms = 0.0
+            async for tok in llm.stream_chat(
+                [
+                    {"role": "system", "content": "Reply in one short spoken sentence."},
+                    {"role": "user", "content": prompt},
+                ]
+            ):
+                if tok.is_first and tok.ttft_ms is not None:
+                    ttft_ms = tok.ttft_ms
+                clauses = chunker.push(tok.token)
+                if clauses:
+                    first_clause = clauses[0]
+                    break
+            if not first_clause:
+                flushed = chunker.flush()
+                first_clause = flushed[0] if flushed else "Okay."
+            llm_first_clause_ms = (time.perf_counter() - t_llm0) * 1000.0
+            ttft_list.append(ttft_ms)
+
+            tts_res = await asyncio.to_thread(tts.synthesize, first_clause)
+            tts_list.append(tts_res.synth_ms)
+
+            # 200 ms VAD silence gate + parallel EOT/STT + LLM first clause + TTS first clause + ~15 ms transport
+            est_m2e = 200.0 + parallel_ms + llm_first_clause_ms + tts_res.synth_ms + 15.0
+            m2e_list.append(est_m2e)
+
+            if idx % 10 == 0:
+                try:
+                    out = subprocess.check_output(
+                        ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                        text=True,
+                    ).strip()
+                    peak_vram = max(peak_vram, int(out.splitlines()[0]))
+                except Exception:
+                    pass
+
+        await llm.close()
+        return m2e_list, stt_list, ttft_list, tts_list, peak_vram
+
+    m2e_list, stt_list, ttft_list, tts_list, peak_vram = asyncio.run(_run_all())
+    return {
+        "turns": len(m2e_list),
+        "m2e_p50_ms": round(float(np.percentile(m2e_list, 50)), 2) if m2e_list else 0.0,
+        "m2e_p95_ms": round(float(np.percentile(m2e_list, 95)), 2) if m2e_list else 0.0,
+        "stt_p50_ms": round(float(np.percentile(stt_list, 50)), 2) if stt_list else 0.0,
+        "stt_p95_ms": round(float(np.percentile(stt_list, 95)), 2) if stt_list else 0.0,
+        "llm_ttft_p50_ms": round(float(np.percentile(ttft_list, 50)), 2) if ttft_list else 0.0,
+        "llm_ttft_p95_ms": round(float(np.percentile(ttft_list, 95)), 2) if ttft_list else 0.0,
+        "tts_first_p50_ms": round(float(np.percentile(tts_list, 50)), 2) if tts_list else 0.0,
+        "peak_vram_mib": peak_vram,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run headless Voice AI benchmarks.")
     parser.add_argument("--profile", choices=["hybrid-gpu", "cpu"], default="hybrid-gpu")
     parser.add_argument("--limit", type=int, default=100, help="Max clips per dataset (default 100)")
+    parser.add_argument("--llama-url", type=str, default=None, help="Live llama-server URL for E2E turn eval")
+    parser.add_argument("--e2e-limit", type=int, default=50, help="Number of clean_latency turns for live E2E")
     args = parser.parse_args()
 
     vad = SileroVAD()
@@ -247,14 +344,28 @@ def main() -> None:
         "fsm_barge_in": eval_fsm_barge_in_synthetic(),
         "total_eval_s": round(time.perf_counter() - t0, 2),
     }
+    if args.llama_url:
+        report["live_e2e"] = eval_live_e2e_turns(eot, stt, tts, args.llama_url, limit=args.e2e_limit)
+    report["total_eval_s"] = round(time.perf_counter() - t0, 2)
     stt.close()
 
     out_json = Path("benchmarks/eval_report.json")
     out_json.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
+    e2e_line = ""
+    if "live_e2e" in report:
+        e = report["live_e2e"]
+        e2e_line = (
+            f"- **Live E2E ({e['turns']} turns via `{args.llama_url}`):** "
+            f"M2E p50={e['m2e_p50_ms']} ms / p95={e['m2e_p95_ms']} ms, "
+            f"STT p50={e['stt_p50_ms']} ms, LLM TTFT p50={e['llm_ttft_p50_ms']} ms, "
+            f"TTS p50={e['tts_first_p50_ms']} ms, Peak VRAM={e['peak_vram_mib']} MiB\n"
+        )
+
     md = (
         f"# Headless Benchmark Report ({effective_profile})\n\n"
         f"- **STT Device:** `{report['stt_device']}` (requested `{args.profile}`)\n"
+        f"{e2e_line}"
         f"- **Piper 5-word TTFA:** {report['tts']['mean_5word_ttfa_ms']} ms (RTF {report['tts']['mean_rtf']})\n"
         f"- **Orchestration Overhead:** p50={report['orchestration']['p50_ms']} ms, p95={report['orchestration']['p95_ms']} ms\n"
         f"- **Noise False-Barge-In ({report['noise']['clips']} clips):** {report['noise']['false_barge_in_rate']*100:.2f}%\n"
