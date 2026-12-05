@@ -1,12 +1,15 @@
-"""Piper CPU TTS wrapper using piper_tts (zero PyTorch)."""
+"""Piper CPU TTS wrapper using piper_tts with pinned ONNX Runtime threads (zero PyTorch)."""
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from piper_tts import PiperVoice
+import onnxruntime as ort
+from piper_tts import PiperConfig, PiperVoice
+from piper_tts.voice import ESPEAK_DATA_DIR
 
 DEFAULT_PIPER_MODEL = Path("models/piper/en_US-lessac-medium.onnx")
 
@@ -21,11 +24,28 @@ class SynthesizedClause:
 
 
 class PiperTTS:
-    """CPU-bound Piper ONNX synthesizer."""
+    """CPU-bound Piper ONNX synthesizer with pinned intra/inter op threads."""
 
     def __init__(self, model_path: str | Path = DEFAULT_PIPER_MODEL) -> None:
         self.model_path = Path(model_path)
-        self._voice = PiperVoice.load(str(self.model_path))
+        config_path = Path(f"{self.model_path}.json")
+        with config_path.open("r", encoding="utf-8") as f:
+            config_dict = json.load(f)
+
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = 4
+        opts.inter_op_num_threads = 1
+        session = ort.InferenceSession(
+            str(self.model_path),
+            sess_options=opts,
+            providers=["CPUExecutionProvider"],
+        )
+        self._voice = PiperVoice(
+            config=PiperConfig.from_dict(config_dict),
+            session=session,
+            espeak_data_dir=Path(ESPEAK_DATA_DIR),
+            download_dir=Path.cwd(),
+        )
         self.sample_rate = int(self._voice.config.sample_rate)
 
     def synthesize(self, text: str) -> SynthesizedClause:
