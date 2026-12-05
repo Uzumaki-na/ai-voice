@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from src.engine import VoiceSessionEngine
+from src.features.simulator import router as sim_router
 from src.eot import SmartTurnEOT
 from src.llm import LlamaServerClient
 from src.stt import DEFAULT_STT_MODEL_CPU, DEFAULT_STT_MODEL_GPU, WhisperSTT
@@ -21,6 +22,7 @@ from src.vad import SileroVAD
 STATIC_DIR = Path("static")
 
 app = FastAPI(title="Local Real-Time Voice AI Engine", version="0.2.0")
+app.include_router(sim_router)
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
