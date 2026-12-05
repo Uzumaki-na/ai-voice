@@ -11,15 +11,23 @@ from src.eot import SmartTurnEOT
 
 def test_clause_chunker_first_chunk_and_protections() -> None:
     c = ClauseChunker(first_chunk_words=4)
-    tokens = ["Hello ", "there, ", "I ", "can ", "help ", "Dr. ", "Smith ", "with ", "3.14 ", "at ", "example.com. ", "Done! "]
+    tokens = ["Hello ", "there, ", "I ", "can ", "help ", "Dr. ", "A. ", "B. ", "Smith ", "with ", "3.14 ", "at ", "example.com. ", "Done! "]
     emitted: list[str] = []
     for t in tokens:
         emitted.extend(c.push(t))
     emitted.extend(c.flush())
 
     assert emitted[0] == "Hello there, I can"
-    assert "Dr. Smith with 3.14 at example.com." in emitted[1]
+    assert "Dr. A. B. Smith with 3.14 at example.com." in emitted[1]
     assert emitted[2] == "Done!"
+
+    # Short sentences before first_chunk_words must still batch into Chunk #1
+    c2 = ClauseChunker(first_chunk_words=4)
+    e2: list[str] = []
+    for t in ["One. ", "Two. ", "Three. ", "Four. ", "Five. "]:
+        e2.extend(c2.push(t))
+    e2.extend(c2.flush())
+    assert e2[0] == "One. Two. Three. Four."
 
 
 def test_smart_turn_eot_onnx_inference() -> None:

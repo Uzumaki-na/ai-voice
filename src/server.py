@@ -111,10 +111,13 @@ async def websocket_endpoint(ws: WebSocket) -> None:
             message = await ws.receive()
             if message.get("type") == "websocket.disconnect":
                 break
-            if "text" in message and message["text"] is not None:
-                await engine.handle_control_message(json.loads(message["text"]))
-            elif "bytes" in message and message["bytes"] is not None:
-                await engine.handle_binary_frame(message["bytes"])
+            try:
+                if "text" in message and message["text"] is not None:
+                    await engine.handle_control_message(json.loads(message["text"]))
+                elif "bytes" in message and message["bytes"] is not None:
+                    await engine.handle_binary_frame(message["bytes"])
+            except (json.JSONDecodeError, ValueError) as exc:
+                await engine.send_json({"type": "ERROR", "detail": f"Malformed frame: {exc}"})
     except WebSocketDisconnect:
         pass
     finally:

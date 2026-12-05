@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -31,6 +30,7 @@ from src.vad import SileroVAD
 @dataclass(slots=True)
 class TurnMetrics:
     turn_id: int
+    t_speech_end_utc_ms: float = 0.0
     vad_gate_ms: float = 200.0
     eot_ms: float = 0.0
     stt_ms: float = 0.0
@@ -72,14 +72,15 @@ class VoiceSessionEngine:
         self.chunker = ClauseChunker()
         self.history: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
 
-        # Bounded backpressure queues
-        self.tts_queue: asyncio.Queue[tuple[int, int, str] | None] = asyncio.Queue(maxsize=16)
+        # Bounded backpressure queue for TTS clauses: (turn_id, clause, is_last)
+        self.tts_queue: asyncio.Queue[tuple[int, str, bool] | None] = asyncio.Queue(maxsize=16)
 
         self._active_turn_task: asyncio.Task[None] | None = None
         self._watchdog_task: asyncio.Task[None] | None = None
         self._phantom_timeout_task: asyncio.Task[None] | None = None
         self._recent_tts_clauses: deque[str] = deque(maxlen=4)
         self._barge_in_audio: list[np.ndarray] = []
+        self._pending_assistant_reply: dict[int, str] = {}
         self._metrics: TurnMetrics | None = None
         self._chunk_seq: int = 0
         self._last_cancel_drain_ms: float = 0.0
@@ -169,6 +170,7 @@ class VoiceSessionEngine:
                 return
             if self._phantom_timeout_task and not self._phantom_timeout_task.done():
                 self._phantom_timeout_task.cancel()
+            self._pending_assistant_reply.pop(turn_id, None)
             chunk_id = payload.get("chunk_id")
             played_samples = payload.get("played_samples")
             text = self.fsm.resolve_phantom_context(
@@ -184,6 +186,7 @@ class VoiceSessionEngine:
             turn_id = self.fsm.current_turn_id + 1
             self.fsm.current_turn_id = turn_id
             text = str(payload.get("text", "Local voice engine online and calibrated."))
+            t_start_utc = time.time() * 1000.0
             res = await asyncio.to_thread(self.tts.synthesize, text)
             self._chunk_seq += 1
             frame = BinaryAudioFrame(
@@ -199,9 +202,10 @@ class VoiceSessionEngine:
                 {
                     "type": "WATERFALL_TELEMETRY",
                     "turn_id": turn_id,
+                    "t_speech_end_utc_ms": t_start_utc,
                     "text": text,
                     "stages": {
-                        "vad_gate_ms": 200.0,
+                        "vad_gate_ms": 0.0,
                         "eot_ms": 0.0,
                         "stt_ms": 0.0,
                         "llm_ttft_ms": 0.0,
@@ -224,9 +228,15 @@ class VoiceSessionEngine:
             await self.send_json({"type": "STATE_UPDATE", **act.payload})
         elif kind == "START_EOT_AND_STT":
             turn_id = int(act.payload["turn_id"])
+            if self._metrics is None or self._metrics.turn_id != turn_id:
+                self._metrics = TurnMetrics(turn_id=turn_id)
+            self._metrics.t_speech_end_utc_ms = time.time() * 1000.0
             self._active_turn_task = asyncio.create_task(self._run_eot_and_stt(turn_id))
         elif kind == "START_LLM_FROM_CACHED_STT":
             turn_id = int(act.payload["turn_id"])
+            if self._metrics is None or self._metrics.turn_id != turn_id:
+                self._metrics = TurnMetrics(turn_id=turn_id)
+            self._metrics.t_speech_end_utc_ms = time.time() * 1000.0
             transcript = str(act.payload["transcript"])
             self._active_turn_task = asyncio.create_task(self._run_llm_tts(turn_id, transcript))
         elif kind in ("CANCEL_TRANSCRIBING", "CANCEL_THINKING"):
@@ -241,62 +251,107 @@ class VoiceSessionEngine:
             asyncio.create_task(self._run_path_b_stt(turn_id))
         elif kind == "CLEAR_BUFFER":
             path = str(act.payload.get("path", "PATH_A"))
-            if self._metrics is not None:
-                self._metrics.barge_in_path = path
-            self._barge_in_audio.clear()
+            new_turn_id = int(act.payload["new_turn_id"])
+            interrupted_turn_id = int(act.payload["interrupted_turn_id"])
+            transcript = str(act.payload.get("transcript", "")).strip()
+
+            self._metrics = TurnMetrics(turn_id=new_turn_id, barge_in_path=path)
             self.buffers.clear()
+
+            if path == "PATH_A":
+                # Retain the 600 ms interrupting speech inside STT/EOT buffers
+                for vf in self._barge_in_audio:
+                    self.buffers.append(vf)
+                self._barge_in_audio.clear()
+                await self.send_json({"type": "STATE_UPDATE", "state": self.fsm.state.value, "turn_id": new_turn_id})
+            else:
+                self._barge_in_audio.clear()
+                if transcript:
+                    self.fsm.state = EngineState.THINKING
+                    self._metrics.t_speech_end_utc_ms = time.time() * 1000.0
+                    await self.send_json({"type": "STATE_UPDATE", "state": self.fsm.state.value, "turn_id": new_turn_id})
+                    self._active_turn_task = asyncio.create_task(self._run_llm_tts(new_turn_id, transcript))
+                else:
+                    await self.send_json({"type": "STATE_UPDATE", "state": self.fsm.state.value, "turn_id": new_turn_id})
+
             await self.send_json({"type": "CLEAR_BUFFER", **act.payload})
-            self._schedule_phantom_timeout(int(act.payload["interrupted_turn_id"]))
+            self._schedule_phantom_timeout(interrupted_turn_id)
         elif kind in ("TURN_COMPLETE", "WATCHDOG_IDLE"):
+            turn_id = int(act.payload.get("turn_id", self.fsm.current_turn_id))
+            full_reply = self._pending_assistant_reply.pop(turn_id, None)
+            if full_reply:
+                self._commit_assistant_turn(full_reply)
             self._barge_in_audio.clear()
             await self.send_json({"type": "STATE_UPDATE", "state": self.fsm.state.value, **act.payload})
 
     async def _run_eot_and_stt(self, turn_id: int) -> None:
-        cancel_ev = self.fsm.cancel_event
-        stt_audio = self.buffers.get_stt_audio()
-        eot_audio = self.buffers.get_eot_audio()
+        try:
+            cancel_ev = self.fsm.cancel_event
+            stt_audio = self.buffers.get_stt_audio()
+            eot_audio = self.buffers.get_eot_audio()
 
-        eot_task = asyncio.to_thread(self.eot.predict, eot_audio)
-        stt_task = self.stt.transcribe(stt_audio, cancel_event=cancel_ev)
-        eot_res, stt_res = await asyncio.gather(eot_task, stt_task)
+            eot_task = asyncio.to_thread(self.eot.predict, eot_audio)
+            stt_task = self.stt.transcribe(stt_audio, cancel_event=cancel_ev)
+            eot_res, stt_res = await asyncio.gather(eot_task, stt_task)
 
-        if stt_res.cancelled:
-            self._last_cancel_drain_ms = stt_res.cancel_drain_ms
-            return
+            if stt_res.cancelled:
+                self._last_cancel_drain_ms = stt_res.cancel_drain_ms
+                return
 
-        if self._metrics is not None:
-            self._metrics.eot_ms = round(eot_res.infer_ms, 2)
-            self._metrics.stt_ms = round(stt_res.infer_ms, 2)
+            if self._metrics is not None and self._metrics.turn_id == turn_id:
+                self._metrics.eot_ms = round(eot_res.infer_ms, 2)
+                self._metrics.stt_ms = round(stt_res.infer_ms, 2)
 
-        actions = self.fsm.on_eot_stt_result(
-            turn_id=turn_id,
-            eot_complete=eot_res.is_complete,
-            transcript=stt_res.text,
-            now_ms=self.now_ms(),
-        )
-        for act in actions:
-            if act.kind == "START_LLM":
-                await self._run_llm_tts(turn_id, str(act.payload["transcript"]))
-            else:
-                await self.send_json({"type": act.kind, **act.payload})
+            actions = self.fsm.on_eot_stt_result(
+                turn_id=turn_id,
+                eot_complete=eot_res.is_complete,
+                transcript=stt_res.text,
+                now_ms=self.now_ms(),
+            )
+            for act in actions:
+                if act.kind == "START_LLM":
+                    await self._run_llm_tts(turn_id, str(act.payload["transcript"]))
+                else:
+                    await self.send_json({"type": act.kind, **act.payload})
+        except Exception as exc:
+            self.fsm.state = EngineState.ERROR
+            await self.send_json({"type": "ERROR", "detail": f"STT/EOT error: {exc}"})
 
     async def _run_path_b_stt(self, turn_id: int) -> None:
-        clip = np.concatenate(self._barge_in_audio) if self._barge_in_audio else np.empty(0, dtype=np.float32)
-        self._barge_in_audio.clear()
-        if clip.size == 0:
-            transcript = ""
-        else:
-            res = await self.stt.transcribe(clip, cancel_event=None)
-            transcript = res.text
-        recent_tts = " ".join(self._recent_tts_clauses)
-        actions = self.fsm.on_path_b_stt_result(
-            turn_id=turn_id,
-            transcript=transcript,
-            recent_tts_text=recent_tts,
-            now_ms=self.now_ms(),
-        )
-        for act in actions:
-            await self._dispatch_action(act)
+        try:
+            clip = np.concatenate(self._barge_in_audio) if self._barge_in_audio else np.empty(0, dtype=np.float32)
+            self._barge_in_audio.clear()
+            if clip.size == 0:
+                transcript = ""
+            else:
+                res = await self.stt.transcribe(clip, cancel_event=None)
+                transcript = res.text
+            recent_tts = " ".join(self._recent_tts_clauses)
+            actions = self.fsm.on_path_b_stt_result(
+                turn_id=turn_id,
+                transcript=transcript,
+                recent_tts_text=recent_tts,
+                now_ms=self.now_ms(),
+            )
+            for act in actions:
+                await self._dispatch_action(act)
+        except Exception as exc:
+            self.fsm.state = EngineState.ERROR
+            await self.send_json({"type": "ERROR", "detail": f"Path B STT error: {exc}"})
+
+    async def _tts_consumer(self, turn_id: int) -> None:
+        cancel_ev = self.fsm.cancel_event
+        while True:
+            item = await self.tts_queue.get()
+            if item is None:
+                self.tts_queue.task_done()
+                break
+            item_turn_id, clause, is_last = item
+            try:
+                if not self.fsm.should_drop_bot_output(item_turn_id) and not cancel_ev.is_set():
+                    await self._synthesize_and_send(item_turn_id, clause, is_last=is_last)
+            finally:
+                self.tts_queue.task_done()
 
     async def _run_llm_tts(self, turn_id: int, transcript: str) -> None:
         if not transcript.strip():
@@ -313,31 +368,53 @@ class VoiceSessionEngine:
         full_reply_parts: list[str] = []
         cancel_ev = self.fsm.cancel_event
 
+        # Drain any stale items from tts_queue
+        while not self.tts_queue.empty():
+            try:
+                self.tts_queue.get_nowait()
+                self.tts_queue.task_done()
+            except asyncio.QueueEmpty:
+                break
+
+        tts_worker = asyncio.create_task(self._tts_consumer(turn_id))
         try:
             async for tok in self.llm.stream_chat(self.history, cancel_check=cancel_ev.is_set):
                 if self.fsm.should_drop_bot_output(turn_id) or cancel_ev.is_set():
                     return
-                if tok.is_first and tok.ttft_ms is not None and self._metrics is not None:
+                if tok.is_first and tok.ttft_ms is not None and self._metrics is not None and self._metrics.turn_id == turn_id:
                     self._metrics.llm_ttft_ms = round(tok.ttft_ms, 2)
                 for clause in self.chunker.push(tok.token):
                     full_reply_parts.append(clause)
-                    await self._synthesize_and_send(turn_id, clause, is_last=False)
+                    await self.tts_queue.put((turn_id, clause, False))
 
             if not cancel_ev.is_set() and not self.fsm.should_drop_bot_output(turn_id):
                 for clause in self.chunker.flush():
                     full_reply_parts.append(clause)
-                    await self._synthesize_and_send(turn_id, clause, is_last=True)
+                    await self.tts_queue.put((turn_id, clause, True))
 
-            if full_reply_parts and not cancel_ev.is_set():
-                self._commit_assistant_turn(" ".join(full_reply_parts))
+            await self.tts_queue.put(None)
+            await tts_worker
+
+            if cancel_ev.is_set() or self.fsm.should_drop_bot_output(turn_id):
+                return
+
+            if full_reply_parts:
+                self._pending_assistant_reply[turn_id] = " ".join(full_reply_parts)
                 self._schedule_speaking_watchdog()
+            else:
+                # Empty LLM stream: return cleanly to IDLE instead of wedging in THINKING
+                self.fsm.state = EngineState.IDLE
+                await self.send_json({"type": "STATE_UPDATE", "state": "IDLE", "turn_id": turn_id})
         except Exception as exc:
+            if not tts_worker.done():
+                tts_worker.cancel()
             self.fsm.state = EngineState.ERROR
-            if self._metrics is not None:
+            if self._metrics is not None and self._metrics.turn_id == turn_id:
                 await self.send_json(
                     {
                         "type": "WATERFALL_TELEMETRY",
                         "turn_id": turn_id,
+                        "t_speech_end_utc_ms": self._metrics.t_speech_end_utc_ms,
                         "text": "",
                         "stages": {
                             "vad_gate_ms": self._metrics.vad_gate_ms,
@@ -374,6 +451,7 @@ class VoiceSessionEngine:
                 num_samples=res.num_samples,
                 sample_rate=res.sample_rate,
                 sent_at_ms=self.now_ms(),
+                turn_id=turn_id,
             ),
             now_ms=self.now_ms(),
         )
@@ -388,12 +466,13 @@ class VoiceSessionEngine:
         )
         await self._send_bytes(frame.pack())
 
-        if self._metrics is not None and self._metrics.tts_first_ms == 0.0:
+        if self._metrics is not None and self._metrics.turn_id == turn_id and self._metrics.tts_first_ms == 0.0:
             self._metrics.tts_first_ms = round(res.synth_ms, 2)
             await self.send_json(
                 {
                     "type": "WATERFALL_TELEMETRY",
                     "turn_id": turn_id,
+                    "t_speech_end_utc_ms": self._metrics.t_speech_end_utc_ms,
                     "text": clause,
                     "stages": {
                         "vad_gate_ms": self._metrics.vad_gate_ms,
@@ -410,6 +489,7 @@ class VoiceSessionEngine:
     def _schedule_phantom_timeout(self, interrupted_turn_id: int) -> None:
         async def _timeout() -> None:
             await asyncio.sleep(PLAYBACK_STOPPED_TIMEOUT_MS / 1000.0)
+            self._pending_assistant_reply.pop(interrupted_turn_id, None)
             text = self.fsm.resolve_phantom_context(interrupted_turn_id, None, None, self.now_ms())
             if text:
                 self._commit_assistant_turn(text)

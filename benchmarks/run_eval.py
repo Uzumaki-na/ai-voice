@@ -202,20 +202,19 @@ def main() -> None:
     vad = SileroVAD()
     eot = SmartTurnEOT()
     tts = PiperTTS()
+    effective_profile = args.profile
     if args.profile == "cpu":
         stt = WhisperSTT(DEFAULT_STT_MODEL_CPU, device="cpu", compute_type="int8")
     else:
-        try:
-            stt = WhisperSTT(DEFAULT_STT_MODEL_GPU, device="cuda", compute_type="int8")
-            # Smoke-test CUDA encode (catches missing cublas64_12.dll early)
-            stt.transcribe_sync(np.zeros(16000, dtype=np.float32))
-        except Exception as exc:
-            print(f"[eval] CUDA STT unavailable ({exc}); falling back to distil-small.en CPU int8")
-            stt = WhisperSTT(DEFAULT_STT_MODEL_GPU, device="cpu", compute_type="int8")
+        stt = WhisperSTT(DEFAULT_STT_MODEL_GPU, device="cuda", compute_type="int8")
+        if stt.actual_device != "cuda":
+            effective_profile = "cpu-fallback"
 
     t0 = time.perf_counter()
     report = {
-        "profile": args.profile,
+        "requested_profile": args.profile,
+        "profile": effective_profile,
+        "stt_device": stt.actual_device,
         "tts": eval_tts(tts),
         "noise": eval_noise_false_barge_in(vad, limit=args.limit),
         "eot": eval_eot(eot, limit=args.limit),
@@ -229,7 +228,8 @@ def main() -> None:
     out_json.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
     md = (
-        f"# Headless Benchmark Report ({args.profile})\n\n"
+        f"# Headless Benchmark Report ({effective_profile})\n\n"
+        f"- **STT Device:** `{report['stt_device']}` (requested `{args.profile}`)\n"
         f"- **Piper 5-word TTFA:** {report['tts']['mean_5word_ttfa_ms']} ms (RTF {report['tts']['mean_rtf']})\n"
         f"- **Noise False-Barge-In ({report['noise']['clips']} clips):** {report['noise']['false_barge_in_rate']*100:.2f}%\n"
         f"- **Smart Turn v3.2 EOT ({report['eot']['clips']} clips):** acc={report['eot']['accuracy']*100:.2f}%, "

@@ -55,11 +55,30 @@ class WhisperSTT:
         self.model_path = Path(model_path)
         self.device = device
         self.compute_type = compute_type
+        self.actual_device = device
         self._model = WhisperModel(
             str(self.model_path),
             device=device,
             compute_type=compute_type,
         )
+        if device == "cuda":
+            try:
+                segs, _ = self._model.transcribe(
+                    np.zeros(3200, dtype=np.float32),
+                    language="en",
+                    beam_size=1,
+                    best_of=1,
+                    vad_filter=False,
+                )
+                list(segs)
+            except Exception as exc:
+                print(f"[stt] CUDA STT unavailable ({exc}); falling back to CPU {compute_type}")
+                self.actual_device = "cpu"
+                self._model = WhisperModel(
+                    str(self.model_path),
+                    device="cpu",
+                    compute_type=compute_type,
+                )
         # 2-worker pool so a draining cancelled turn never blocks the next turn
         self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="stt")
 

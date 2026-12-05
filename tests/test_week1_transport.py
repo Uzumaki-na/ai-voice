@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+
+os.environ.setdefault("VOICE_PROFILE", "cpu")
+
 import numpy as np
 from fastapi.testclient import TestClient
 

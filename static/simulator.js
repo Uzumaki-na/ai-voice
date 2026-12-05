@@ -16,7 +16,12 @@
     if (log) {
       const row = document.createElement("div");
       row.className = "log-entry";
-      row.innerHTML = `<span class="tag">SIM</span><span>Path A Barge-In: ${data.events.map((e) => e.action).join(" -> ")}</span>`;
+      const badge = document.createElement("span");
+      badge.className = "tag";
+      badge.textContent = "SIM";
+      const msg = document.createElement("span");
+      msg.textContent = `Path A Barge-In: ${data.events.map((e) => e.action).join(" -> ")}`;
+      row.append(badge, msg);
       log.appendChild(row);
       log.scrollTop = log.scrollHeight;
     }

@@ -39,6 +39,8 @@
   let currentChunkSampleRate = 22050;
   let lastChunkEndWallMs = 0;
   let gaugeAnimId = null;
+  let currentTurnId = 0;
+  let turnSpeechEndUtcMs = {};
 
   function appendLog(tag, text) {
     const row = document.createElement("div");
@@ -129,8 +131,12 @@
     gaugeAnimId = requestAnimationFrame(step);
   }
 
-  function updateWaterfall(stages, turnId, cancelDrainMs, bargePath) {
+  function updateWaterfall(stages, turnId, cancelDrainMs, bargePath, tSpeechEndUtcMs) {
     turnIdVal.textContent = String(turnId);
+    currentTurnId = turnId;
+    if (tSpeechEndUtcMs) {
+      turnSpeechEndUtcMs[turnId] = tSpeechEndUtcMs;
+    }
     if (cancelDrainMs !== undefined) {
       cancelDrainVal.textContent = `${Number(cancelDrainMs).toFixed(0)} ms`;
     }
@@ -148,12 +154,6 @@
     setBar("wfStt", "wfSttMs", stages.stt_ms || 0);
     setBar("wfLlm", "wfLlmMs", stages.llm_ttft_ms || 0);
     setBar("wfTts", "wfTtsMs", stages.tts_ms || 0);
-    const total =
-      (stages.vad_gate_ms || 0) +
-      (stages.stt_ms || 0) +
-      (stages.llm_ttft_ms || 0) +
-      (stages.tts_ms || 0);
-    animateGauge(total);
   }
 
   function ensureAudioOut() {
@@ -193,6 +193,14 @@
     currentPlayingChunkId = frame.chunkId;
     currentChunkStartTime = startAt;
     currentChunkSampleRate = frame.sampleRateHz;
+
+    const speechEndMs = turnSpeechEndUtcMs[frame.turnId];
+    if (speechEndMs) {
+      const playedAtServerMs = Date.now() + clockOffsetMs + Math.max(0, startAt - now) * 1000.0;
+      const measuredM2e = Math.max(0, playedAtServerMs - speechEndMs);
+      animateGauge(measuredM2e);
+      delete turnSpeechEndUtcMs[frame.turnId];
+    }
 
     activeSources.push(src);
     src.onended = () => {
@@ -254,9 +262,14 @@
       const msg = JSON.parse(ev.data);
       if (msg.type === "STATE_UPDATE") {
         fsmBadge.textContent = msg.state;
-        if (msg.turn_id !== undefined) turnIdVal.textContent = String(msg.turn_id);
+        fsmBadge.style.color = msg.state === "ERROR" ? "var(--danger)" : "var(--signal)";
+        if (msg.turn_id !== undefined) {
+          currentTurnId = msg.turn_id;
+          turnIdVal.textContent = String(msg.turn_id);
+        }
       } else if (msg.type === "VAD_TELEMETRY") {
         fsmBadge.textContent = msg.state || fsmBadge.textContent;
+        if (msg.turn_id !== undefined) currentTurnId = msg.turn_id;
         vadProbEl.textContent = msg.prob.toFixed(2);
         vadBarEl.style.width = `${Math.min(100, msg.prob * 100)}%`;
         const sttSec = msg.stt_samples / 16000;
@@ -280,7 +293,7 @@
         bargePathVal.textContent = msg.path || "PATH_A";
         clearPlayback(msg.interrupted_turn_id);
       } else if (msg.type === "WATERFALL_TELEMETRY") {
-        updateWaterfall(msg.stages, msg.turn_id, msg.cancel_drain_ms, msg.barge_in_path);
+        updateWaterfall(msg.stages, msg.turn_id, msg.cancel_drain_ms, msg.barge_in_path, msg.t_speech_end_utc_ms);
         if (msg.text) appendLog("BOT", msg.text);
       } else if (msg.type === "ERROR") {
         fsmBadge.textContent = "ERROR";
@@ -311,22 +324,29 @@
       micBtn.textContent = "START MIC";
       return;
     }
-    ensureAudioOut();
-    await audioCtx.audioWorklet.addModule("/static/worklet.js");
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true } });
-    const src = audioCtx.createMediaStreamSource(micStream);
-    workletNode = new AudioWorkletNode(audioCtx, "mic-capture-processor");
-    let chunkSeq = 0;
-    workletNode.port.onmessage = (e) => {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        chunkSeq += 1;
-        ws.send(packFrame(MSG_MIC, 1, chunkSeq, 16000, 0, e.data));
+    try {
+      ensureAudioOut();
+      if (audioCtx.state === "suspended") {
+        await audioCtx.resume();
       }
-    };
-    src.connect(workletNode);
-    micActive = true;
-    micBtn.textContent = "STOP MIC";
-    appendLog("MIC", "AudioWorklet capturing 16 kHz / 20 ms (320 samples).");
+      await audioCtx.audioWorklet.addModule("/static/worklet.js");
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true } });
+      const src = audioCtx.createMediaStreamSource(micStream);
+      workletNode = new AudioWorkletNode(audioCtx, "mic-capture-processor");
+      let chunkSeq = 0;
+      workletNode.port.onmessage = (e) => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          chunkSeq += 1;
+          ws.send(packFrame(MSG_MIC, currentTurnId || 1, chunkSeq, 16000, 0, e.data));
+        }
+      };
+      src.connect(workletNode);
+      micActive = true;
+      micBtn.textContent = "STOP MIC";
+      appendLog("MIC", `AudioWorklet capturing (${audioCtx.sampleRate} Hz -> 16 kHz / 20 ms).`);
+    } catch (err) {
+      appendLog("ERR", `Mic unavailable: ${err.message || err}`);
+    }
   });
 
   animateGauge(0);

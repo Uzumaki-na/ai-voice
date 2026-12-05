@@ -72,6 +72,7 @@ class SentTTSChunk:
     num_samples: int
     sample_rate: int
     sent_at_ms: float
+    turn_id: int = 0
 
     @property
     def duration_ms(self) -> float:
@@ -153,6 +154,7 @@ class VoiceFSM:
                 if self._speech_onset_ms is None:
                     self._speech_onset_ms = now_ms
             else:
+                self._speech_onset_ms = None
                 if self._silence_onset_ms is None:
                     self._silence_onset_ms = now_ms
                 silence_dur = now_ms - self._silence_onset_ms
@@ -164,6 +166,7 @@ class VoiceFSM:
                         cached = self._cached_stt
                         self._cached_stt = None
                         self._fallback_mode = False
+                        self._speech_onset_ms = None
                         self.state = EngineState.THINKING
                         actions.append(
                             FSMAction(
@@ -173,6 +176,7 @@ class VoiceFSM:
                         )
                 elif silence_dur >= VAD_SILENCE_GATE_MS:
                     self.state = EngineState.TRANSCRIBING
+                    self._speech_onset_ms = None
                     self.new_cancel_event()
                     actions.append(FSMAction("START_EOT_AND_STT", {"turn_id": self.current_turn_id}))
             return actions
@@ -247,19 +251,27 @@ class VoiceFSM:
             return []
         if eot_complete:
             self.state = EngineState.THINKING
+            self._speech_onset_ms = None
             self._cached_stt = None
             self._fallback_mode = False
             return [FSMAction("START_LLM", {"turn_id": self.current_turn_id, "transcript": transcript})]
         # Incomplete: cache STT and return to LISTENING with fallback silence timers
         self._cached_stt = transcript
+        if self._fallback_mode:
+            self._fallback_stage_idx = min(self._fallback_stage_idx + 1, len(FALLBACK_SILENCE_TIMERS_MS) - 1)
+        else:
+            self._fallback_stage_idx = 0
         self._fallback_mode = True
-        self._fallback_stage_idx = 0
         self._silence_onset_ms = now_ms
+        self._speech_onset_ms = None
         self.state = EngineState.LISTENING
         return [FSMAction("EOT_INCOMPLETE", {"turn_id": self.current_turn_id, "cached_stt": transcript})]
 
     def on_tts_chunk_dispatched(self, chunk: SentTTSChunk, now_ms: float) -> list[FSMAction]:
-        if self.should_drop_bot_output(chunk.chunk_id * 0 + self.current_turn_id):
+        effective_turn = chunk.turn_id if chunk.turn_id > 0 else self.current_turn_id
+        if self.should_drop_bot_output(effective_turn):
+            return []
+        if self.state not in (EngineState.THINKING, EngineState.SPEAKING):
             return []
         if self.state == EngineState.THINKING:
             self.state = EngineState.SPEAKING
@@ -287,9 +299,9 @@ class VoiceFSM:
         self._barge_in_ducked = False
         if is_backchannel_or_echo(transcript, recent_tts_text):
             return [FSMAction("RESUME_AUDIO", {"turn_id": self.current_turn_id, "transcript": transcript})]
-        return self._trigger_clear_buffer(now_ms, path="PATH_B")
+        return self._trigger_clear_buffer(now_ms, path="PATH_B", transcript=transcript)
 
-    def _trigger_clear_buffer(self, now_ms: float, path: str) -> list[FSMAction]:
+    def _trigger_clear_buffer(self, now_ms: float, path: str, transcript: str = "") -> list[FSMAction]:
         interrupted_turn = self.current_turn_id
         self.cancel_event.set()
         self.current_turn_id += 1
@@ -310,6 +322,7 @@ class VoiceFSM:
                     "interrupted_turn_id": interrupted_turn,
                     "new_turn_id": self.current_turn_id,
                     "path": path,
+                    "transcript": transcript,
                 },
             )
         ]

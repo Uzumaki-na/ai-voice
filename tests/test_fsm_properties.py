@@ -129,3 +129,25 @@ def test_fallback_eot_reuses_cached_stt() -> None:
 def test_echo_detection_matches_recent_tts() -> None:
     assert is_backchannel_or_echo("quiet village", "Once upon a time in a quiet village") is True
     assert is_backchannel_or_echo("cancel my order", "Once upon a time in a quiet village") is False
+
+
+def test_single_cough_does_not_cancel_transcribing_or_thinking() -> None:
+    fsm = VoiceFSM()
+    fsm.on_vad_frame(True, 0.0)
+    fsm.on_vad_frame(False, 50.0)
+    fsm.on_vad_frame(False, 260.0)
+    assert fsm.state == EngineState.TRANSCRIBING
+
+    # Single 32ms cough at 350 ms must NOT cancel TRANSCRIBING
+    acts = fsm.on_vad_frame(True, 350.0)
+    assert acts == []
+    assert fsm.state == EngineState.TRANSCRIBING
+
+    # Same for THINKING
+    fsm.on_vad_frame(False, 382.0)
+    fsm.on_eot_stt_result(fsm.current_turn_id, True, "hello", 400.0)
+    assert fsm.state == EngineState.THINKING
+    acts2 = fsm.on_vad_frame(True, 450.0)
+    assert acts2 == []
+    assert fsm.state == EngineState.THINKING
+

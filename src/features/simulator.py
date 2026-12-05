@@ -5,7 +5,7 @@ Cut hint: delete src/features/simulator.py and its 2-line hook in src/server.py.
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 from src.fsm import EngineState, SentTTSChunk, VoiceFSM
 
@@ -55,5 +55,7 @@ async def run_scenario(kind: str) -> dict[str, object]:
             events.append({"t_ms": 350.0, "action": act.kind, **act.payload})
         for act in fsm.on_vad_frame(False, 1160.0):
             events.append({"t_ms": 1160.0, "action": act.kind, **act.payload})
+    else:
+        raise HTTPException(status_code=404, detail=f"Unknown scenario: {kind}")
 
     return {"scenario": kind, "final_state": fsm.state.value, "turn_id": fsm.current_turn_id, "events": events}

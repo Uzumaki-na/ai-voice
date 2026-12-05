@@ -24,15 +24,18 @@ _PROTECTED_ABBREVS = (
 
 _SENTENCE_END_RE = re.compile(r"([.!?]+)(\s+|$)")
 _DECIMAL_RE = re.compile(r"\d\.\d")
+_INITIAL_RE = re.compile(r"(?:^|\s)[A-Za-z]\.$")
 _URL_RE = re.compile(r"(https?://\S+|www\.\S+|\b[a-zA-Z0-9-]+\.(com|org|net|io|ai|dev|edu|gov)\b)")
 
 
 def _is_protected_boundary(text: str, punct_end_idx: int) -> bool:
-    """Return True if the punctuation at punct_end_idx is inside an abbreviation, decimal, or URL."""
+    """Return True if the punctuation at punct_end_idx is inside an abbreviation, initial, decimal, or URL."""
     prefix = text[:punct_end_idx].lower()
     for abbr in _PROTECTED_ABBREVS:
         if prefix.endswith(abbr):
             return True
+    if _INITIAL_RE.search(text[:punct_end_idx]):
+        return True
     # Check decimal like 3.14
     window_start = max(0, punct_end_idx - 2)
     window_end = min(len(text), punct_end_idx + 2)
@@ -77,7 +80,7 @@ class ClauseChunker:
                     clauses.append(clause)
                     self._buffer = ""
                     self._emitted_first = True
-                    return clauses
+            return clauses
 
         while True:
             emitted = False
