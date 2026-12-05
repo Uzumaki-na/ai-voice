@@ -10,12 +10,18 @@
   controls.appendChild(expBtn);
 
   expBtn.addEventListener("click", () => {
-    const entries = Array.from(document.querySelectorAll("#transcriptLog .log-entry")).map((el) => el.textContent);
+    const entries = Array.from(document.querySelectorAll("#transcriptLog .log-entry")).map((el) => {
+      const spans = el.querySelectorAll("span");
+      return {
+        tag: spans[0]?.textContent?.trim() || "",
+        text: spans[1]?.textContent?.trim() || "",
+      };
+    });
     const payload = {
       exported_at: new Date().toISOString(),
-      m2e_ms: document.getElementById("m2eValue")?.textContent || "0",
-      turn_id: document.getElementById("turnIdVal")?.textContent || "0",
-      barge_path: document.getElementById("bargePathVal")?.textContent || "NONE",
+      m2e_ms: Number(document.getElementById("m2eValue")?.textContent || 0),
+      turn_id: Number(document.getElementById("turnIdVal")?.textContent || 0),
+      barge_path: document.getElementById("bargePathVal")?.textContent?.trim() || "NONE",
       transcript: entries,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });

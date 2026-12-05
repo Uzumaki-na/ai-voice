@@ -38,6 +38,7 @@
   let currentChunkStartTime = 0;
   let currentChunkSampleRate = 22050;
   let lastChunkEndWallMs = 0;
+  let gaugeAnimId = null;
 
   function appendLog(tag, text) {
     const row = document.createElement("div");
@@ -107,15 +108,25 @@
   }
 
   function animateGauge(targetMs) {
+    if (gaugeAnimId !== null) {
+      cancelAnimationFrame(gaugeAnimId);
+      gaugeAnimId = null;
+    }
     const start = Number(m2eValue.textContent) || 0;
     const t0 = performance.now();
     const dur = 250;
+    m2eValue.style.color =
+      targetMs > 1050 ? "var(--danger)" : targetMs > 800 ? "var(--accent)" : "var(--signal)";
     function step(now) {
       const p = Math.min(1, (now - t0) / dur);
       m2eValue.textContent = Math.round(start + (targetMs - start) * p);
-      if (p < 1) requestAnimationFrame(step);
+      if (p < 1) {
+        gaugeAnimId = requestAnimationFrame(step);
+      } else {
+        gaugeAnimId = null;
+      }
     }
-    requestAnimationFrame(step);
+    gaugeAnimId = requestAnimationFrame(step);
   }
 
   function updateWaterfall(stages, turnId, cancelDrainMs, bargePath) {
@@ -270,7 +281,11 @@
         clearPlayback(msg.interrupted_turn_id);
       } else if (msg.type === "WATERFALL_TELEMETRY") {
         updateWaterfall(msg.stages, msg.turn_id, msg.cancel_drain_ms, msg.barge_in_path);
-        appendLog("BOT", msg.text);
+        if (msg.text) appendLog("BOT", msg.text);
+      } else if (msg.type === "ERROR") {
+        fsmBadge.textContent = "ERROR";
+        fsmBadge.style.color = "var(--danger)";
+        appendLog("ERR", msg.detail || "Engine error.");
       }
     };
 

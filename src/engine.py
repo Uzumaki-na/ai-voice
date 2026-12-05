@@ -333,7 +333,29 @@ class VoiceSessionEngine:
                 self._schedule_speaking_watchdog()
         except Exception as exc:
             self.fsm.state = EngineState.ERROR
-            await self.send_json({"type": "ERROR", "detail": str(exc)})
+            if self._metrics is not None:
+                await self.send_json(
+                    {
+                        "type": "WATERFALL_TELEMETRY",
+                        "turn_id": turn_id,
+                        "text": "",
+                        "stages": {
+                            "vad_gate_ms": self._metrics.vad_gate_ms,
+                            "eot_ms": self._metrics.eot_ms,
+                            "stt_ms": self._metrics.stt_ms,
+                            "llm_ttft_ms": 0.0,
+                            "tts_ms": 0.0,
+                        },
+                        "cancel_drain_ms": round(self._last_cancel_drain_ms, 2),
+                        "barge_in_path": self._metrics.barge_in_path,
+                    }
+                )
+            await self.send_json(
+                {
+                    "type": "ERROR",
+                    "detail": f"LLM server unreachable at {self.llm.base_url} ({exc})",
+                }
+            )
 
     async def _synthesize_and_send(self, turn_id: int, clause: str, is_last: bool) -> None:
         if self.fsm.should_drop_bot_output(turn_id) or self.fsm.cancel_event.is_set():

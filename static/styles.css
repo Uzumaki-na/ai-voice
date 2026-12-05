@@ -197,6 +197,8 @@ body {
 .meter-head {
   display: flex;
   justify-content: space-between;
+  gap: 8px;
+  white-space: nowrap;
   font-family: var(--mono);
   font-size: 12px;
   color: var(--mute);
@@ -330,6 +332,16 @@ body {
   grid-template-columns: 185px 1fr 72px;
   align-items: center;
   gap: 10px;
+}
+
+@media (max-width: 600px) {
+  .wf-row {
+    grid-template-columns: 1fr auto;
+    gap: 6px;
+  }
+  .wf-track {
+    grid-column: 1 / -1;
+  }
 }
 
 .wf-name {
