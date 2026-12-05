@@ -1,0 +1,19 @@
+ts	id	event	commit	hash	note	result
+2026-12-05T09:17:45Z	fsm-state	add	30ee7f1	cb15d03bcc19284f	FSM state is bounded to 7 enum values, turn_id >= 0, stt_samples <= 960000, eot_samples <= 128000	unchecked
+2026-12-05T09:17:46Z	fsm-liveness	add	30ee7f1	a5527b2ed2bdcf1a	Sustained speech emits CLEAR_BUFFER <= 700ms and speaking watchdog reaches IDLE	unchecked
+2026-12-05T09:18:23Z	fsm-transitions	add	30ee7f1	a5527b2ed2bdcf1a	5-state FSM transitions including fallback EOT cached-STT path reach valid states	unchecked
+2026-12-05T09:18:23Z	fsm-preconditions	add	30ee7f1	a5527b2ed2bdcf1a	Bot output rejects stale turn_id while PLAYBACK_STOPPED accepts current_turn_id - 1 and CLOSED refuses audio	unchecked
+2026-12-05T09:18:23Z	fsm-postconditions	add	30ee7f1	a5527b2ed2bdcf1a	Path A CLEAR_BUFFER increments turn_id and truncates Phantom Context; Path B RESUME_AUDIO preserves turn_id	unchecked
+2026-12-05T09:18:23Z	fsm-invariants	add	30ee7f1	a5527b2ed2bdcf1a	Path A fires CLEAR_BUFFER at 600ms without STT and zombie filter is strictly output-only	unchecked
+2026-12-05T09:18:24Z	fsm-state	run	30ee7f1	cb15d03bcc19284f	exit 0, 0.4 s	holds
+2026-12-05T09:18:24Z	fsm-transitions	run	30ee7f1	a5527b2ed2bdcf1a	exit 0, 0.4 s	holds
+2026-12-05T09:18:25Z	fsm-preconditions	run	30ee7f1	a5527b2ed2bdcf1a	exit 0, 0.4 s	holds
+2026-12-05T09:18:25Z	fsm-postconditions	run	30ee7f1	a5527b2ed2bdcf1a	exit 0, 0.4 s	holds
+2026-12-05T09:18:26Z	fsm-invariants	run	30ee7f1	a5527b2ed2bdcf1a	exit 0, 0.4 s	holds
+2026-12-05T09:18:26Z	fsm-liveness	run	30ee7f1	a5527b2ed2bdcf1a	exit 0, 0.4 s	holds
+2026-12-05T09:21:13Z	fsm-state	mutate	30ee7f1	cb15d03bcc19284f	killed 1, survived 0, invalid 0. 1 planted. Report in verify/mutation/fsm-state.txt	killed 1 of 1
+2026-12-05T09:21:24Z	fsm-transitions	mutate	30ee7f1	a5527b2ed2bdcf1a	killed 1, survived 4, invalid 0. 5 planted. Report in verify/mutation/fsm-transitions.txt	killed 1 of 5
+2026-12-05T09:21:34Z	fsm-preconditions	mutate	30ee7f1	a5527b2ed2bdcf1a	killed 1, survived 4, invalid 0. 5 planted. Report in verify/mutation/fsm-preconditions.txt	killed 1 of 5
+2026-12-05T09:21:44Z	fsm-postconditions	mutate	30ee7f1	a5527b2ed2bdcf1a	killed 5, survived 0, invalid 0. 5 planted. Report in verify/mutation/fsm-postconditions.txt	killed 5 of 5
+2026-12-05T09:21:54Z	fsm-invariants	mutate	30ee7f1	a5527b2ed2bdcf1a	killed 4, survived 1, invalid 0. 5 planted. Report in verify/mutation/fsm-invariants.txt	killed 4 of 5
+2026-12-05T09:22:04Z	fsm-liveness	mutate	30ee7f1	a5527b2ed2bdcf1a	killed 2, survived 3, invalid 0. 5 planted. Report in verify/mutation/fsm-liveness.txt	killed 2 of 5

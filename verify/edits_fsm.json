@@ -1,0 +1,32 @@
+[
+  {
+    "file": "src/fsm.py",
+    "find": "self.state = EngineState.TRANSCRIBING",
+    "replace": "self.state = EngineState.IDLE",
+    "why": "Break LISTENING->TRANSCRIBING transition"
+  },
+  {
+    "file": "src/fsm.py",
+    "find": "return turn_id in (self.current_turn_id, self.current_turn_id - 1)",
+    "replace": "return turn_id == self.current_turn_id",
+    "why": "Reject PLAYBACK_STOPPED for current_turn_id - 1"
+  },
+  {
+    "file": "src/fsm.py",
+    "find": "interrupted_turn = self.current_turn_id\n        self.cancel_event.set()\n        self.current_turn_id += 1",
+    "replace": "interrupted_turn = self.current_turn_id\n        self.cancel_event.set()\n        self.current_turn_id += 0",
+    "why": "Fail to increment turn_id on CLEAR_BUFFER"
+  },
+  {
+    "file": "src/fsm.py",
+    "find": "if elapsed >= BARGE_IN_PATH_A_MS:",
+    "replace": "if elapsed >= 9999.0:",
+    "why": "Disable Path A 600ms hard-stop invariant and liveness"
+  },
+  {
+    "file": "src/fsm.py",
+    "find": "return f\"{prefix} [interrupted by user]\"",
+    "replace": "return prefix",
+    "why": "Drop [interrupted by user] marker from Phantom Context"
+  }
+]

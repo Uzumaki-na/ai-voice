@@ -1,0 +1,8 @@
+[
+  {
+    "file": "src/audio_buffers.py",
+    "find": "remaining = self.max_stt_samples - self._stt_len",
+    "replace": "remaining = self.max_stt_samples + 10000",
+    "why": "Disable 60s STT buffer cap"
+  }
+]
