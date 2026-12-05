@@ -45,3 +45,22 @@ ts	id	event	commit	hash	note	result
 2026-12-05T12:30:25Z	fsm-postconditions	sync	6941189	23d4a6420a3099e4	Verified after Round 2 & small.en updates	holds
 2026-12-05T12:30:26Z	fsm-invariants	sync	6941189	23d4a6420a3099e4	Verified after Round 2 & small.en updates	holds
 2026-12-05T12:30:26Z	fsm-liveness	sync	6941189	23d4a6420a3099e4	Verified after Round 2 & small.en updates	holds
+2026-12-05T13:21:46Z	waived-benchmarks-run-eval-py	waive	eec38dc		Benchmark harness, pre-existing dataset script, and browser UI/simulator glue with no FSM state rules	waived
+2026-12-05T13:21:46Z	waived-dataset-py	waive	eec38dc		Benchmark harness, pre-existing dataset script, and browser UI/simulator glue with no FSM state rules	waived
+2026-12-05T13:21:46Z	waived-src-init-py	waive	eec38dc		Benchmark harness, pre-existing dataset script, and browser UI/simulator glue with no FSM state rules	waived
+2026-12-05T13:21:46Z	waived-src-features-init-py	waive	eec38dc		Benchmark harness, pre-existing dataset script, and browser UI/simulator glue with no FSM state rules	waived
+2026-12-05T13:21:46Z	waived-src-features-simulator-py	waive	eec38dc		Benchmark harness, pre-existing dataset script, and browser UI/simulator glue with no FSM state rules	waived
+2026-12-05T13:21:46Z	waived-static-app-js	waive	eec38dc		Benchmark harness, pre-existing dataset script, and browser UI/simulator glue with no FSM state rules	waived
+2026-12-05T13:21:46Z	waived-static-exporter-js	waive	eec38dc		Benchmark harness, pre-existing dataset script, and browser UI/simulator glue with no FSM state rules	waived
+2026-12-05T13:21:46Z	waived-static-simulator-js	waive	eec38dc		Benchmark harness, pre-existing dataset script, and browser UI/simulator glue with no FSM state rules	waived
+2026-12-05T13:21:46Z	waived-static-worklet-js	waive	eec38dc		Benchmark harness, pre-existing dataset script, and browser UI/simulator glue with no FSM state rules	waived
+2026-12-05T13:21:46Z	waived-src-chunker-py	waive	eec38dc		IO/ONNX/HTTP adapters and parser/chunker covered by pytest unit and EOT parity suites; core FSM/buffer invariants verified in src/fsm.py and src/audio_buffers.py	waived
+2026-12-05T13:21:46Z	waived-src-engine-py	waive	eec38dc		IO/ONNX/HTTP adapters and parser/chunker covered by pytest unit and EOT parity suites; core FSM/buffer invariants verified in src/fsm.py and src/audio_buffers.py	waived
+2026-12-05T13:21:46Z	waived-src-eot-py	waive	eec38dc		IO/ONNX/HTTP adapters and parser/chunker covered by pytest unit and EOT parity suites; core FSM/buffer invariants verified in src/fsm.py and src/audio_buffers.py	waived
+2026-12-05T13:21:46Z	waived-src-eot-features-py	waive	eec38dc		IO/ONNX/HTTP adapters and parser/chunker covered by pytest unit and EOT parity suites; core FSM/buffer invariants verified in src/fsm.py and src/audio_buffers.py	waived
+2026-12-05T13:21:46Z	waived-src-llm-py	waive	eec38dc		IO/ONNX/HTTP adapters and parser/chunker covered by pytest unit and EOT parity suites; core FSM/buffer invariants verified in src/fsm.py and src/audio_buffers.py	waived
+2026-12-05T13:21:46Z	waived-src-protocol-py	waive	eec38dc		IO/ONNX/HTTP adapters and parser/chunker covered by pytest unit and EOT parity suites; core FSM/buffer invariants verified in src/fsm.py and src/audio_buffers.py	waived
+2026-12-05T13:21:46Z	waived-src-server-py	waive	eec38dc		IO/ONNX/HTTP adapters and parser/chunker covered by pytest unit and EOT parity suites; core FSM/buffer invariants verified in src/fsm.py and src/audio_buffers.py	waived
+2026-12-05T13:21:46Z	waived-src-stt-py	waive	eec38dc		IO/ONNX/HTTP adapters and parser/chunker covered by pytest unit and EOT parity suites; core FSM/buffer invariants verified in src/fsm.py and src/audio_buffers.py	waived
+2026-12-05T13:21:46Z	waived-src-tts-py	waive	eec38dc		IO/ONNX/HTTP adapters and parser/chunker covered by pytest unit and EOT parity suites; core FSM/buffer invariants verified in src/fsm.py and src/audio_buffers.py	waived
+2026-12-05T13:21:46Z	waived-src-vad-py	waive	eec38dc		IO/ONNX/HTTP adapters and parser/chunker covered by pytest unit and EOT parity suites; core FSM/buffer invariants verified in src/fsm.py and src/audio_buffers.py	waived
